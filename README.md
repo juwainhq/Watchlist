@@ -23,6 +23,10 @@ For another Supabase project, apply the SQL migration once using the Supabase SQ
 
 Set `tmdbApiKey` in `public/watchlist-config.json` to a TMDB **v3 API key**. Search and title details then load directly from TMDB in the browser; manual entry still works without it. Everything in that JSON and every browser request is public. The TMDB key can be copied and abused, so use an appropriately restricted key if available and monitor quotas. The Supabase anon key is public by design; security depends on Auth and row-level security, not hiding it. **Never** put a service-role key, admin password, or other secret in the config or repository.
 
+In Admin, **Search by title** searches automatically after a short pause (at least two characters). It searches movies and TV together; K-dramas are TV series on TMDB. You can include a release year, such as `Pay it Forward (2000)`. Select a match to import its title, year, description, genres, rating and `image.tmdb.org` poster URL. The content type is detected from the selected result and remains editable. API-key, connection and rate-limit failures show an error with a retry option instead of an empty result list.
+
+The **Your published titles** panel lists saved Supabase records and refreshes after publishing. Each card has a **Delete** button with a confirmation prompt. The card is removed only after Supabase confirms the deletion; existing admin-only RLS policies apply. The original bundled titles are stored in `src/seed.js`/`src/data.js`, not Supabase, and are unchanged by this panel.
+
 This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 ## Run locally

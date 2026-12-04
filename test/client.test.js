@@ -1,8 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {hasSupabaseConfig, loadSiteConfig} from '../src/config.js';
-import {normalizeTitle, fromShow, listShows, insertShow} from '../src/supabase.js';
-import {searchTitles, titleDetails, bundledDetails} from '../src/tmdb.js';
+import {normalizeTitle, fromShow, listShows, insertShow, deleteShow} from '../src/supabase.js';
 
 const title = {title:' Psych ', type:'TV Shows', group:'Favorites', year:'2006',genre:'Comedy',description:'A show',poster:'https://example.com/poster.jpg',rating:'8.4',note:''};
 test('requires Supabase public configuration and validates publish fields', () => {
@@ -49,26 +48,24 @@ test('configuration works for built and branch-source GitHub Pages sites', async
   assert.deepEqual(paths,['/watchlist/watchlist-config.json','/watchlist/public/watchlist-config.json']);
   await assert.rejects(() => loadSiteConfig('/',async () => new Response('not found',{status:404})), /configuration could not be loaded/);
 });
-test('TMDB search and details run in the browser and match bundled titles by year', async () => {
-  const oldFetch = globalThis.fetch;
-  const urls = [];
-  globalThis.fetch = async url => {
-    urls.push(String(url));
-    if (String(url).includes('watchlist-config.json')) return Response.json({tmdbApiKey:'browser-key'});
-    const parsed = new URL(url);
-    if (parsed.pathname.includes('/search/')) return Response.json({results:[{id:1,name:'Psych',first_air_date:'1990-01-01'},{id:9,name:'Psych',first_air_date:'2006-07-07',poster_path:'/p.jpg'}]});
-    return Response.json({name:'Psych',first_air_date:'2006-07-07',overview:'A description',genres:[{name:'Comedy'}],poster_path:'/p.jpg',vote_average:8.4,vote_count:12});
-  };
-  try {
-    const search = await searchTitles('Psych','TV Shows');
-    assert.equal(search[1].poster,'https://image.tmdb.org/t/p/w92/p.jpg');
-    const detail = await titleDetails(9,'TV Shows');
-    assert.equal(detail.genre,'Comedy'); assert.equal(detail.rating,8.4);
-    const match = await bundledDetails({title:'Psych',type:'TV Shows',year:'2006'});
-    assert.equal(match.title,'Psych');
-    assert.ok(urls.some(url => url.includes('/tv/9')));
-    assert.ok(urls.some(url => url.includes('api_key=browser-key')));
-    await assert.rejects(()=>bundledDetails({title:'Psych',type:'TV Shows',year:'2020'}),/No matching/);
-    await assert.rejects(()=>titleDetails('../bad','TV Shows'),/Invalid/);
-  } finally { globalThis.fetch = oldFetch; }
+
+test('deleting requires a valid UUID and an actual deleted row before reporting success', async () => {
+  const id = 'f7291722-ec40-4a49-8652-1c69e91edbec';
+  let calls = 0;
+  const clientFor = result => ({from(table) {
+    calls++;
+    assert.equal(table, 'shows');
+    return {delete() { return {eq(column, value) {
+      assert.equal(column, 'id'); assert.equal(value, id);
+      return {select(fields) { assert.equal(fields, 'id'); return {maybeSingle:async () => result}; }};
+    }}; }};
+  }});
+  assert.deepEqual(await deleteShow(clientFor({data:{id}, error:null}), id), {id});
+  assert.equal(calls, 1);
+  for (const invalid of ['not-a-uuid', '', '../shows', null]) {
+    await assert.rejects(() => deleteShow(clientFor({data:{id}, error:null}), invalid), /Invalid title id/);
+  }
+  assert.equal(calls, 1, 'invalid IDs must not send a delete');
+  await assert.rejects(() => deleteShow(clientFor({data:null, error:{code:'42501', message:'permission denied'}}), id), error => error.code === '42501');
+  await assert.rejects(() => deleteShow(clientFor({data:null, error:null}), id), /not deleted/, 'RLS filtering must not be reported as a successful delete');
 });

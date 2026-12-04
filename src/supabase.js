@@ -47,6 +47,20 @@ export async function insertShow(client,input) {
   if (error) throw error;
   return data;
 }
+export async function deleteShow(client, id) {
+  if (typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new Error('Invalid title id.');
+  // RLS can filter out a DELETE without returning an error. Require a deleted
+  // row before reporting success so denied writes never just hide a card.
+  const {data,error} = await client.from('shows').delete().eq('id', id).select('id').maybeSingle();
+  if (error) throw error;
+  if (!data) throw new Error('This title was not deleted. It may already be removed, or your account may not have admin access. Refresh the collection and try again.');
+  return data;
+}
+export async function deleteTitle(id) {
+  const {client} = await getServices();
+  return deleteShow(client, id);
+}
+
 export function subscribeTitles(onData,onError) {
   let active = true, sequence = 0;
   async function refresh() {
