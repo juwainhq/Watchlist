@@ -29,7 +29,7 @@ test('browser search covers movies, TV and K-dramas, excludes people, and preser
   }, async calls => {
     const results = await searchTitles(' story ');
     assert.deepEqual(results.map(x => [x.kind, x.id, x.media]), [['movie',1,'Movie'], ['tv',1,'TV series'], ['tv',3,'K-drama']]);
-    assert.equal(results[0].poster, 'https://image.tmdb.org/t/p/w185/movie.jpg');
+    assert.equal(results[0].poster, 'https://image.tmdb.org/t/p/w500/movie.jpg');
     assert.equal(results[1].year, '2006');
     assert.equal(calls.length, 1);
   });
@@ -43,7 +43,7 @@ test('parenthesized release years are removed from queries and rank the right re
     const results = await searchTitles('Pay it Forward (2000)');
     assert.equal(results[0].id, 1);
     assert.equal(results[0].year, '2000');
-    assert.equal(results[0].poster, 'https://image.tmdb.org/t/p/w185/movie.jpg');
+    assert.equal(results[0].poster, 'https://image.tmdb.org/t/p/w500/movie.jpg');
   });
 });
 
@@ -153,5 +153,19 @@ test('bundled details still match title, media type and year, including title al
     return Response.json({name:'The Office', first_air_date:'2005-03-24'});
   }, async () => {
     assert.equal((await bundledDetails({title:'The Office (US)', type:'TV Shows', year:'2005'})).title, 'The Office');
+  });
+});
+
+
+test('poster recovery without a saved year requires a unique exact media match', async () => {
+  await withTMDB(url => {
+    if (url.pathname === '/3/search/multi') return Response.json({results:[movie, tv]});
+    assert.equal(url.pathname, '/3/movie/1');
+    return Response.json({...movie, vote_average:7.2, vote_count:10});
+  }, async () => {
+    assert.equal((await bundledDetails({title:'Pay It Forward', type:'Movies', year:''})).poster, 'https://image.tmdb.org/t/p/w500/movie.jpg');
+  });
+  await withTMDB(() => Response.json({results:[movie, {...movie,id:2,release_date:'2025-01-01'}]}), async () => {
+    await assert.rejects(() => bundledDetails({title:'Pay It Forward', type:'Movies', year:''}), /No matching/);
   });
 });

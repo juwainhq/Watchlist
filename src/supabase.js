@@ -1,5 +1,6 @@
 import {createClient} from '@supabase/supabase-js';
 import {getSiteConfig, hasSupabaseConfig} from './config.js';
+import {normalizePosterUrl} from './posterUrl.js';
 
 const toDbType = {'TV Shows':'TV Show', 'K-Dramas':'K-Drama', Movies:'Movie'};
 const fromDbType = Object.fromEntries(Object.entries(toDbType).map(([ui,db])=>[db,ui]));
@@ -14,7 +15,7 @@ export function getServices() {
   return servicesPromise;
 }
 export function fromShow(row) {
-  return {id:row.id,title:row.title,type:fromDbType[row.type],group:fromDbCategory[row.category],poster:row.poster_url || '',description:row.description || '',genre:row.genre || '',rating:row.tmdb_rating == null ? null : Number(row.tmdb_rating),year:row.release_year || '',note:row.note || ''};
+  return {id:row.id,title:row.title,type:fromDbType[row.type],group:fromDbCategory[row.category],poster:normalizePosterUrl(row.poster_url),description:row.description || '',genre:row.genre || '',rating:row.tmdb_rating == null ? null : Number(row.tmdb_rating),year:row.release_year || '',note:row.note || ''};
 }
 export function normalizeTitle(input) {
   const title = typeof input.title === 'string' ? input.title.trim() : '';
@@ -25,7 +26,10 @@ export function normalizeTitle(input) {
     if (typeof input[name] !== 'string' || input[name].trim().length > max) throw new Error(`Invalid ${name}.`);
     fields[name] = input[name].trim();
   }
-  if (fields.poster) { try { if (!['http:','https:'].includes(new URL(fields.poster).protocol)) throw new Error(); } catch { throw new Error('Enter a valid HTTP or HTTPS poster URL.'); } }
+  if (fields.poster) {
+    fields.poster = normalizePosterUrl(fields.poster);
+    if (!fields.poster) throw new Error('Enter a valid HTTP or HTTPS poster URL.');
+  }
   const rating = input.rating === '' || input.rating == null ? null : Number(input.rating);
   if (rating !== null && (!Number.isFinite(rating) || rating < 0 || rating > 10)) throw new Error('Rating must be between 0 and 10.');
   return {title,type,category,poster_url:fields.poster,description:fields.description,genre:fields.genre,tmdb_rating:rating,release_year:fields.year,note:fields.note};

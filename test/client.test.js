@@ -13,7 +13,7 @@ test('requires Supabase public configuration and validates publish fields', () =
   assert.equal(normalizeTitle(title).type,'TV Show');
   assert.equal(normalizeTitle(title).category,'Favorite');
   assert.equal(normalizeTitle({...title,rating:''}).tmdb_rating,null);
-  assert.deepEqual(fromShow({id:'abc',title:'Psych',type:'TV Show',category:'Favorite',poster_url:'p',description:'d',genre:'Comedy',tmdb_rating:8.4,release_year:'2006',note:''}), {id:'abc',title:'Psych',type:'TV Shows',group:'Favorites',poster:'p',description:'d',genre:'Comedy',rating:8.4,year:'2006',note:''});
+  assert.deepEqual(fromShow({id:'abc',title:'Psych',type:'TV Show',category:'Favorite',poster_url:'/p.jpg',description:'d',genre:'Comedy',tmdb_rating:8.4,release_year:'2006',note:''}), {id:'abc',title:'Psych',type:'TV Shows',group:'Favorites',poster:'https://image.tmdb.org/t/p/w500/p.jpg',description:'d',genre:'Comedy',rating:8.4,year:'2006',note:''});
   assert.throws(()=>normalizeTitle({...title,group:'unknown'}));
   assert.throws(()=>normalizeTitle({...title,rating:'11'}));
   assert.throws(()=>normalizeTitle({...title,poster:'javascript:alert(1)'}));

@@ -1,0 +1,107 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createMetadataLoader} from '../src/titleMetadata.js';
+
+const item = {title:'A story', type:'Movies', year:'2000'};
+const metadata = (title = item.title) => ({title,type:'Movies',year:'2000',description:'The story.',genre:'Drama',poster:'https://image.tmdb.org/t/p/w500/artwork.jpg',rating:7.2});
+function memoryStorage() {
+  const values = new Map();
+  return {getItem:key => values.get(key) || null, setItem:(key,value) => values.set(key,value), values};
+}
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test('grid and detail requests share a single lookup and cache public metadata across navigation', async () => {
+  const store = memoryStorage();
+  let calls = 0, release;
+  const load = createMetadataLoader(async () => { calls++; await new Promise(resolve => {release = resolve;}); return metadata(); }, {storage:() => store});
+  const grid = load(item);
+  const detail = load({...item,poster:'/old.jpg',group:'Favorites'});
+  await tick();
+  assert.equal(calls, 1);
+  release();
+  assert.deepEqual(await grid, await detail);
+  assert.deepEqual(await load(item), metadata());
+  assert.equal(calls, 1);
+  const nextPage = createMetadataLoader(async () => { throw new Error('The cached record must be reused.'); }, {storage:() => store});
+  assert.deepEqual(await nextPage(item), metadata());
+  assert.equal(store.values.size, 1);
+});
+
+test('grid lookups are concurrency-limited instead of flooding TMDB with requests', async () => {
+  let active = 0, peak = 0;
+  const releases = [];
+  const load = createMetadataLoader(async input => {
+    active++; peak = Math.max(peak, active);
+    await new Promise(resolve => releases.push(resolve));
+    active--; return metadata(input.title);
+  }, {storage:() => undefined});
+  const requests = Array.from({length:11}, (_, index) => load({...item,title:`Story ${index}`}));
+  await tick();
+  assert.equal(active, 4);
+  while (releases.length) { releases.splice(0).forEach(resolve => resolve()); await tick(); }
+  assert.equal((await Promise.all(requests)).length, 11);
+  assert.equal(peak, 4);
+});
+
+test('unmounting a card does not cancel shared details; aborted observers get no stale result', async () => {
+  const controller = new AbortController();
+  let finish, calls = 0;
+  const load = createMetadataLoader(async () => { calls++; await new Promise(resolve => {finish = resolve;}); return metadata(); }, {storage:() => undefined});
+  const grid = load(item, controller.signal);
+  const detail = load(item);
+  const aborted = assert.rejects(grid, {name:'AbortError'});
+  controller.abort();
+  await aborted;
+  await tick();
+  finish();
+  assert.deepEqual(await detail, metadata());
+  assert.equal(calls, 1);
+  await assert.rejects(() => load({...item,title:'Never fetched'}, controller.signal), {name:'AbortError'});
+  assert.equal(calls, 1);
+});
+
+test('broken artwork and expired records refresh, while network failures are not persisted', async () => {
+  const store = memoryStorage();
+  let calls = 0, clock = 1000;
+  const load = createMetadataLoader(async () => { calls++; return metadata(); }, {storage:() => store, now:() => clock});
+  await load(item);
+  await load(item, undefined, {refresh:true});
+  assert.equal(calls, 2, 'an image error must be able to bypass stale artwork');
+  clock += 24 * 60 * 60 * 1000 + 1;
+  await load(item);
+  assert.equal(calls, 3);
+  let fail = true;
+  const recovery = createMetadataLoader(async () => { if (fail) throw new Error('Offline'); return metadata(); }, {storage:() => undefined});
+  await assert.rejects(() => recovery(item), /Offline/);
+  fail = false;
+  assert.deepEqual(await recovery(item), metadata());
+});
+
+test('disabled/corrupt browser storage never prevents artwork from loading', async () => {
+  const blocked = () => { throw new Error('Storage is disabled'); };
+  assert.deepEqual(await createMetadataLoader(async () => metadata(), {storage:blocked})(item), metadata());
+  const store = {getItem:() => '{invalid JSON', setItem:() => { throw new Error('Quota exceeded'); }};
+  assert.deepEqual(await createMetadataLoader(async () => metadata(), {storage:() => store})(item), metadata());
+});
+
+test('a stalled lookup times out and frees the queue for the next title', async () => {
+  const load = createMetadataLoader(async (input, signal) => {
+    if (input.title !== 'Stalled') return metadata(input.title);
+    await new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), {once:true}));
+  }, {concurrency:1, timeout:10, storage:() => undefined});
+  const stalled = load({...item,title:'Stalled'});
+  const next = load({...item,title:'Next story'});
+  await assert.rejects(stalled, {name:'AbortError'});
+  assert.equal((await next).title, 'Next story');
+});
+
+test('cache keys distinguish remakes/media and remember genuinely missing artwork', async () => {
+  let calls = 0;
+  const load = createMetadataLoader(async () => { calls++; return {...metadata(),poster:''}; }, {storage:() => undefined});
+  assert.equal((await load(item)).poster, '');
+  assert.equal((await load(item)).poster, '');
+  assert.equal(calls, 1);
+  await load({...item,year:'2025'});
+  await load({...item,type:'TV Shows'});
+  assert.equal(calls, 3);
+});

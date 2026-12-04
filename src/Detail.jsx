@@ -4,7 +4,7 @@ import {collection} from './data';
 import Poster from './Poster';
 import {links} from './links';
 import {getTitle} from './supabase';
-import {bundledDetails} from './tmdb';
+import {loadTitleMetadata} from './titleMetadata.js';
 
 const labels = {Favorites:'Favorite', Liked:'Liked', Decent:'Decent', Disliked:'Disliked'};
 const categoryCopy = {Favorites:'A story that has my heart.', Liked:'One I really enjoyed.', Decent:'A mixed but memorable watch.', Disliked:'Not quite for me.'};
@@ -37,7 +37,7 @@ export default function Detail() {
     if (!initial) return;
     const controller = new AbortController();
     setMetadataState('loading');
-    bundledDetails(initial, controller.signal).then(result => {
+    loadTitleMetadata(initial, controller.signal, {refresh:retry > 0}).then(result => {
       if (!controller.signal.aborted) {setMetadata(result); setMetadataState('ready');}
     }).catch(error => {if (error.name !== 'AbortError' && !controller.signal.aborted) setMetadataState('error');});
     return () => controller.abort();
