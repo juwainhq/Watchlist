@@ -11,7 +11,8 @@
     "start": "node --env-file-if-exists=.env server/index.js",
     "test": "node --test",
     "build:server": "vite build",
-    "preview:server": "node --env-file-if-exists=.env server/index.js"
+    "preview:server": "node --env-file-if-exists=.env server/index.js",
+    "refresh:pages-fallback": "node scripts/refresh-pages-fallback.mjs"
   },
   "dependencies": {
     "@vitejs/plugin-react": "latest",
