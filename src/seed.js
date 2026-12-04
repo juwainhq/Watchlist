@@ -1,5 +1,6 @@
 // Entries preserve the reactions and notes from the supplied watchlist.
 export const raw = {
+  Anime: {Favorites:[], Liked:[], Decent:[], Disliked:[]},
   'TV Shows': {
     Favorites: [ ['Psych','2006','Comedy · Crime','#1 favorite'],['Chuck','2007','Action · Comedy','#2 favorite'],['Modern Family','2009','Comedy · Family','#3 favorite'],['Boy Meets World','1993','Comedy · Family','A most beloved show'],['The Mentalist','2008','Crime · Drama'],['Superstore','2015','Comedy'],['Brooklyn Nine-Nine','2013','Comedy · Crime'],['The Office (US)','2005','Comedy'],['The Rookie','2018','Crime · Drama'] ],
     Liked: [['Stranger Things','2016','Drama · Sci-Fi'],['Wednesday','2022','Comedy · Mystery'],['Raising Hope','2010','Comedy'],['The Big Bang Theory','2007','Comedy'],['Young Sheldon','2017','Comedy · Family']],

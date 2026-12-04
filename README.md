@@ -1,15 +1,15 @@
 # Watchlist
 
-A public static watchlist for GitHub Pages. It displays the original bundled titles alongside published records in Supabase. An authorized admin can sign in with Supabase Auth, search TMDB in the browser, edit the imported fields, and publish them. No Node server is needed for the site.
+A public static watchlist for GitHub Pages. It displays the original bundled titles alongside published records in Supabase. TV Shows, K-Dramas, Movies and Anime each have Favorites, Liked, Decent and Disliked sections. An authorized admin can sign in with Supabase Auth, search TMDB or Jikan in the browser, edit the imported fields, and publish them, or import a MAL anime XML export. No Node server is needed for the site.
 
 ## Supabase setup
 
-This branch is configured for the selected Supabase project using its **public anon key** in `public/watchlist-config.json`. The migration in `supabase/migrations/20261204000000_create_watchlist_shows.sql` was applied to that project. It creates:
+This branch is configured for the selected Supabase project using its **public anon key** in `public/watchlist-config.json`. The initial schema is in `supabase/migrations/20261204000000_create_watchlist_shows.sql`. The additive `20261204010000_add_anime_and_mal.sql` migration enables Anime and adds constrained, nullable MAL fields without changing existing data, Auth, grants or RLS policies. Both have been applied to the selected project. Together they define:
 
-- `shows`: `id`, `title`, `type`, `category`, `poster_url`, `description`, `genre`, `tmdb_rating`, plus `release_year`, `note`, and `created_at` for the existing UI.
+- `shows`: `id`, `title`, `type` (`TV Show`, `K-Drama`, `Movie`, `Anime`), `category`, `poster_url`, `description`, `genre`, `tmdb_rating`, plus `release_year`, `note`, and `created_at`. Anime has a unique optional `mal_id`, `mal_rating` (community score), `mal_score` (personal 1–10 score), and `watch_status` (personal list status, not airing status). Anime never writes a score to `tmdb_rating`.
 - `watchlist_admins`: the IDs of Supabase Auth users allowed to manage the watchlist.
 
-Row-level security allows everyone to read shows. Only authenticated users listed in `watchlist_admins` can insert, update, or delete shows; each signed-in user can only read their own admin membership. No browser user can write the admin list. Do not disable these policies or use a service-role key on the frontend. The project currently permits account registration, but registering alone **does not** grant admin access.
+Row-level security allows everyone to read shows. Only authenticated users listed in `watchlist_admins` can insert, update, or delete shows; each signed-in user can only read their own admin membership. MAL upserts use the same admin-only insert/update policies; no browser user can write the admin list. Do not disable these policies or use a service-role key on the frontend. The project currently permits account registration, but registering alone **does not** grant admin access.
 
 To enable admin access:
 
@@ -17,7 +17,7 @@ To enable admin access:
 2. Copy the user's UUID. In the Supabase Table Editor, add a row to `watchlist_admins` with that UUID in `user_id`. This must be done from the Dashboard or another trusted administrator, not from the public app.
 3. Open **Admin** on the site and sign in with that account's email and password. If you see “not authorized,” check the membership row and the RLS policies.
 
-For another Supabase project, apply the SQL migration once using the Supabase SQL editor and update the public URL and anon/publishable key in `public/watchlist-config.json`. Do not reapply the migration to the already-configured project. Accounts and Firestore records from the previous version are not automatically migrated; export/import any existing records separately. The original bundled collection remains visible.
+For another Supabase project, apply both SQL migrations in filename order using the Supabase SQL editor and update the public URL and anon/publishable key in `public/watchlist-config.json`. Do not reapply the migration to the already-configured project. Accounts and Firestore records from the previous version are not automatically migrated; export/import any existing records separately. The original bundled collection remains visible.
 
 ## TMDB setup
 
@@ -27,13 +27,42 @@ In Admin, **Search by title** searches automatically after a short pause (at lea
 
 At the top of **Make it yours**, the highlighted **My Take** dropdown offers exactly **Favorite**, **Liked**, **Decent**, and **Disliked**. This personal rating is separate from the numeric TMDB score; Favorite maps to the public **Favorites** section. The form shows the selected content type and destination before publishing. After a successful save, a visible confirmation names the submitted title and destination (for example, **Psych has been added to TV Shows → Favorites.**) and links directly to that public section. Public sections have prominent **Favorites**, **Liked**, **Decent**, and **Disliked** headings under each content-type tab.
 
-The **Your published titles** panel lists saved Supabase records and refreshes after publishing. Each card has a **Delete** button with a confirmation prompt. The card is removed only after Supabase confirms the deletion; existing admin-only RLS policies apply. The original bundled titles are stored in `src/seed.js`/`src/data.js`, not Supabase, and are unchanged by this panel.
+The **Your published titles** panel lists saved Supabase records and refreshes after publishing or MAL import. Each card has a **Delete** button with a confirmation prompt. The card is removed only after Supabase confirms the deletion; existing admin-only RLS policies apply. The original bundled titles are stored in `src/seed.js`/`src/data.js`, not Supabase, and are unchanged by this panel.
 
-Collection posters use absolute `https://image.tmdb.org/t/p/w500/<poster_path>` URLs, including older saved paths and thumbnail URLs. Missing or broken artwork is resolved with the same exact-title/media/year TMDB lookup used by detail pages; unreliable bundled third-party hotlinks and the old TV-only fallback are no longer used. Lookups are shared, limited to four at a time, and cached as public metadata in session storage for up to 24 hours (the site also works with storage disabled). Failed image loads can refresh stale metadata once, without a retry loop. Working custom artwork is preserved.
+TMDB collection posters use absolute `https://image.tmdb.org/t/p/w500/<poster_path>` URLs, including older saved paths and thumbnail URLs. Missing or broken artwork is resolved with the same exact-title/media/year TMDB lookup used by detail pages; unreliable bundled third-party hotlinks and the old TV-only fallback are no longer used. Lookups are shared, limited to four at a time, and cached as public metadata in session storage for up to 24 hours (the site also works with storage disabled). Failed image loads can refresh stale metadata once, without a retry loop. Working custom artwork is preserved.
 
 Grid images load eagerly with asynchronous decoding, explicit dimensions, and no referrer/CORS requirement. Every poster keeps a 2:3 frame and a local, styled placeholder while loading or when artwork is unavailable, so missing images do not leave broken-image icons or shift the grid.
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
+
+## Anime and MyAnimeList imports
+
+Anime search, details and artwork use the public **Jikan v4 API** at `https://api.jikan.moe/v4`. No API key, MAL app registration or MAL login is required. TMDB remains the metadata source for the other three content types. In Admin, choose **Anime · Jikan** in search, or choose **Anime** as the content type, then select a result. Its MAL ID, synopsis, year, genres, poster and community score are imported; My Take remains your choice. You can also enter anime manually, with optional MAL ID, personal score and watch status. Entering a personal MAL score suggests its mapped My Take category, which you can override before publishing.
+
+### Sync from MAL (XML export)
+
+The originally requested Jikan `/users/{username}/animelist` route is [officially marked discontinued since May 1, 2022](https://github.com/jikan-me/jikan-rest/blob/master/app/Http/Controllers/V4DB/UserController.php). It is **not called** by this app. The approved alternative is an explicit XML import, not automatic username polling or a scheduled sync:
+
+1. Sign in to Admin and select **Sync from MAL**.
+2. Follow the link to [MAL's export page](https://myanimelist.net/panel.php?go=export) and download your **anime** list. Unzip/decompress the download first.
+3. Select the `.xml` file (up to **10 MB / 10,000 entries**). A preview shows the export username, eligible counts by category, and skipped-entry reasons. No database changes happen until you press **Import … anime**.
+4. The default scope is **Completed only**. Optionally include **Watching, On Hold and Dropped** as well. **Plan to Watch** is always excluded. **0/blank** is an unscored MAL entry, not a dislike, so unscored entries are skipped; you can still publish them manually with your own My Take.
+5. Import. The app resolves new artwork/details by exact MAL ID, then saves titles, personal scores, personal watch statuses and mapped categories. Progress and a stop control stay visible. Once saved, entries are public under **Anime**.
+
+| Personal MAL score | My Take / public section |
+| --- | --- |
+| 9–10 | Favorite / Favorites |
+| 7–8 | Liked |
+| 5–6 | Decent |
+| 1–4 | Disliked |
+
+Re-import a fresh export to update scores, statuses and My Take. A database unique MAL ID and upsert prevent duplicates, including when the anime was first added through Jikan search. Unchanged entries are not rewritten. Existing artwork, other metadata and hand-written notes are kept when updating an already-enriched title. Re-importing **does replace a matching anime's custom My Take with its current score mapping**. Nothing is deleted: out-of-scope, unscored or missing-from-export titles remain as they were. A manually entered anime without a MAL ID cannot be matched safely; add it via Jikan/ID to avoid title-only duplicates. Publishing an already-saved MAL ID manually shows an error rather than duplicating it.
+
+The XML is parsed locally with size/entry limits, structural validation and DTD/custom-entity rejection. The source XML, account identifiers, comments, tags and dates are not uploaded. Only the selected watchlist fields are written to Supabase; the export username is used only in the local preview. Public cards/details distinguish **MAL community rating**, **My MAL score**, **My Take** and **watch status**. Poster recovery/detail lookups retain the MAL ID instead of guessing a same-title anime or calling TMDB.
+
+One shared Jikan queue spaces requests at least **1.1 seconds** apart, below both its public 3/second and 60/minute limits. Requests have a 12-second network timeout; HTTP 429/503 responses receive bounded retries with backoff/Retry-After support. Large imports can therefore take minutes. Missing Jikan IDs are reported individually; connection, rate-limit and database errors stop further work and report saved/failed/not-attempted counts. Stopping does not roll back titles already saved (an in-flight save may finish). Re-importing the same file is the safe retry/resume path. Public poster/detail metadata has the existing optional 24-hour session cache; private notes/list fields are not included in that cache.
+
+Jikan is an unofficial MyAnimeList API; this site is not affiliated with or endorsed by MyAnimeList or Jikan.
 
 ## Run locally
 
@@ -44,7 +73,7 @@ npm ci
 npm run dev
 ```
 
-Open the Vite URL. `npm test` checks the application logic and branch-source fallback. `npm run build` produces a static Pages site in `dist/`; `npm run preview` previews it at `/watchlist/`. Supabase and TMDB require an internet connection.
+Open the Vite URL. `npm test` checks the application logic and branch-source fallback. `npm run build` produces a static Pages site in `dist/`; `npm run preview -- --mode pages` previews it at `/watchlist/`. Supabase, TMDB and Jikan require an internet connection. `npm test` includes synthetic MAL XML, score/status mapping, idempotent/partial/cancelled import, Jikan throttling/retry and source-aware metadata tests; these tests do not write to the production collection.
 
 ## GitHub Pages
 

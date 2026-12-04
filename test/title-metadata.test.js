@@ -105,3 +105,24 @@ test('cache keys distinguish remakes/media and remember genuinely missing artwor
   await load({...item,type:'TV Shows'});
   assert.equal(calls, 3);
 });
+
+test('Anime metadata keeps exact MAL IDs through the queue and cache, but no personal list fields', async () => {
+  const store = memoryStorage();
+  const inputs = [];
+  const load = createMetadataLoader(async input => {
+    inputs.push(input);
+    assert.equal(Object.hasOwn(input, 'malScore'), false);
+    assert.equal(Object.hasOwn(input, 'watchStatus'), false);
+    assert.equal(Object.hasOwn(input, 'note'), false);
+    return {...metadata(input.title),type:'Anime',malId:Number(input.malId),poster:`https://cdn.myanimelist.net/images/anime/${input.malId}.jpg`};
+  }, {storage:() => store});
+  const first = {title:'Same anime title',type:'Anime',year:'1998',malId:1,malScore:9,watchStatus:'Completed',note:'Personal'};
+  assert.equal((await load(first)).malId, 1);
+  assert.equal((await load({...first,title:'Renamed title',year:''})).malId, 1);
+  assert.equal(inputs.length, 1, 'the MAL ID, not a translated title, identifies the anime');
+  assert.equal((await load({...first,malId:2})).malId, 2);
+  assert.equal(inputs.length, 2, 'same-title anime with different MAL IDs must never collide');
+  const anotherPage = createMetadataLoader(async()=>{throw new Error('Use persisted anime metadata');}, {storage:()=>store});
+  assert.equal((await anotherPage(first)).malId, 1);
+  assert.doesNotMatch([...store.values.values()].join(''), /malScore|watchStatus|Personal/);
+});

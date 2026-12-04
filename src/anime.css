@@ -1,0 +1,78 @@
+/* Fourth library type and clearly separated MAL/community/personal metadata. */
+.tabs-row { gap: 14px; }
+.tabs { max-width: 100%; min-width: 0; overflow-x: auto; }
+.tabs button { flex-shrink: 0; white-space: nowrap; }
+.collection-total { white-space: nowrap; }
+.surprise:disabled { opacity: .45; cursor: not-allowed; transform: none; }
+.anime-meta { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 9px; color: #aab99a; font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
+.anime-meta strong { color: #d5e4b0; }
+.watch-status { display: inline-block; max-width: 100%; border: 1px solid #45533a; border-radius: 999px; padding: 3px 8px; background: #2b3525; color: #c9d6b8; font-size: 10px; line-height: 1.5; }
+.detail-anime-status { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 20px 0; }
+.detail-anime-status a { color: #c4d69c; font-size: 11px; text-underline-offset: 3px; }
+.detail-anime-status small { flex-basis: 100%; color: #929e87; font-size: 10px; }
+.empty-link { display: inline-block; border: 1px solid #687355; border-radius: 999px; color: #d5dfba; font-size: 12px; padding: 10px 15px; margin-top: 10px; text-decoration: none; }
+
+/* Use the correct metadata service without replacing the existing TMDB flow. */
+.lookup-sources { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+.lookup-sources button { border: 1px solid #46513b; border-radius: 999px; background: #171e14; color: #9fae91; padding: 9px 13px; font-size: 11px; }
+.lookup-sources button[aria-pressed="true"] { border-color: #a6bc79; background: #34412a; color: #e1eccd; }
+.lookup-sources button:disabled { opacity: .6; cursor: not-allowed; }
+.admin-search input, .field-row > * { min-width: 0; }
+.anime-fields { border: 1px solid #46523a; border-radius: 16px; background: #20281c; padding: 16px; margin-bottom: 18px; }
+.anime-fields > .field-label { margin-bottom: 8px; }
+
+/* Local XML review and a paced, resumable admin-only import. */
+.mal-import-panel { margin-bottom: 26px; border-color: #566a40; }
+.mal-import-heading { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 16px; align-items: center; }
+.mal-import-heading h2 { font-size: 20px; font-weight: 600; margin: 0 0 6px; }
+.mal-import-heading p { font-size: 11px; line-height: 1.6; color: #a0ad94; margin: 0; }
+.mal-import-heading .admin-primary { white-space: nowrap; gap: 10px; }
+.mal-import-icon { display: grid; place-items: center; width: 42px; height: 46px; border: 1px solid #657b4c; border-radius: 13px; color: #d5e5ab; background: #323e29; }
+.mal-import-content { margin-top: 24px; padding-top: 20px; border-top: 1px solid #404c34; min-width: 0; }
+.mal-import-intro { font-size: 12px; line-height: 1.6; color: #d2dec2; margin: 0 0 12px; }
+.mal-import-steps { padding-left: 19px; margin: 0 0 22px; color: #a7b49b; font-size: 12px; line-height: 1.9; }
+.mal-import-steps a, .mal-import-report a { color: #d3e5ab; text-underline-offset: 3px; }
+.mal-import-help { color: #a3af97; font-size: 11px; line-height: 1.7; margin: 10px 0; overflow-wrap: anywhere; }
+.mal-import-content input[type="file"] { border-radius: 12px; padding: 8px; font-size: 11px; }
+.mal-import-content input::file-selector-button { border: 1px solid #65794d; border-radius: 8px; padding: 7px 9px; margin-right: 8px; background: #323e29; color: #d9e8bd; cursor: pointer; }
+.mal-import-review { margin-top: 20px; padding: 18px; border: 1px solid #48583a; border-radius: 16px; background: rgba(26, 36, 21, .65); }
+.mal-import-review h3 { margin: 0 0 9px; font-size: 17px; line-height: 1.5; color: #e0eccc; overflow-wrap: anywhere; }
+.mal-category-counts { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 10px; }
+.mal-category-counts span { display: flex; align-items: baseline; gap: 7px; border: 1px solid #455438; border-radius: 10px; padding: 8px 10px; color: #b2c0a2; font-size: 11px; }
+.mal-category-counts strong { color: #e0eccc; font-size: 17px; }
+.mal-score-map { color: #d2e0b4; font-size: 11px; line-height: 1.8; }
+.mal-import-review > button { margin-top: 10px; }
+.mal-import-progress { margin-top: 20px; padding: 18px; border: 1px solid #53683e; border-radius: 16px; }
+.mal-import-progress > p { display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 1.6; color: #d6e5ba; overflow-wrap: anywhere; }
+.mal-import-progress svg { flex-shrink: 0; }
+.mal-import-progress progress { display: block; width: 100%; height: 9px; accent-color: #c4d58e; }
+.mal-import-progress > div { display: flex; align-items: center; gap: 18px; justify-content: space-between; }
+.mal-import-progress button { white-space: nowrap; }
+.mal-import-report { display: flex; align-items: flex-start; gap: 10px; padding: 17px; }
+.mal-import-report > svg { flex-shrink: 0; margin-top: 2px; }
+.mal-import-report > div { min-width: 0; overflow-wrap: anywhere; }
+.mal-import-report strong { font-size: 14px; color: #e0eccc; }
+.mal-import-report p { margin: 7px 0; }
+.mal-import-report a { display: inline-block; margin-top: 6px; }
+.mal-import-report .mal-import-failure { color: #efc0af; }
+.mal-import-report:focus { outline: 2px solid #c7d78d; outline-offset: 4px; }
+
+@media (max-width: 750px) {
+  .mal-import-heading { grid-template-columns: auto minmax(0, 1fr); gap: 12px; }
+  .mal-import-heading > button { grid-column: 1 / -1; justify-self: start; }
+}
+@media (max-width: 560px) {
+  .tabs { width: 100%; }
+  .tabs button { flex: 1; padding: 9px 7px; font-size: 11px; }
+  .mal-import-heading h2 { font-size: 18px; }
+  .mal-import-review, .mal-import-progress { padding: 14px; }
+  .mal-import-progress > div { align-items: flex-start; flex-direction: column; gap: 5px; }
+}
+@media (max-width: 400px) {
+  .tabs button span { display: none; }
+  .sidebar { padding-left: 13px; padding-right: 13px; }
+  .sidebar .brand { gap: 8px; }
+  .sidebar .brand strong { font-size: 14px; }
+  .sidebar .brand small { display: none; }
+  .side-nav button { padding: 8px; }
+}

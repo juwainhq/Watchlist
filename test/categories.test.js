@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {myTakeOptions, publicationMessage, sectionAnchor} from '../src/categories.js';
 import {sections} from '../src/seed.js';
+import {contentTypes} from '../src/contentTypes.js';
 import {fromShow, normalizeTitle} from '../src/supabase.js';
 
 test('My Take has the exact requested labels and keeps the existing public categories', () => {
@@ -13,11 +14,11 @@ test('My Take has the exact requested labels and keeps the existing public categ
 });
 
 test('every personal rating round-trips to the destination named in the publish confirmation', () => {
-  for (const type of ['TV Shows','K-Dramas','Movies']) for (const option of myTakeOptions) {
+  for (const type of contentTypes) for (const option of myTakeOptions) {
     const form = {title:'Psych',type,group:option.value,year:'2006',description:'',genre:'',poster:'',rating:'8.4',note:''};
     const saved = normalizeTitle(form);
     assert.equal(saved.category, option.label, 'Favorite in the editor maps to the Favorite database category');
-    assert.equal(saved.tmdb_rating, 8.4, 'TMDB score must remain separate from My Take');
+    assert.equal(type === 'Anime' ? saved.mal_rating : saved.tmdb_rating, 8.4, 'community scores must remain separate from My Take');
     const record = fromShow({id:'saved',...saved});
     assert.equal(record.type, type);
     assert.equal(record.group, option.value);

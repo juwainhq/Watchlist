@@ -4,8 +4,12 @@ import {myTakeOptions, publicationMessage} from './categories.js';
 import {links} from './links';
 import {observeAdmin, login as supabaseLogin, logout as supabaseLogout, publishTitle, subscribeTitles, deleteTitle} from './supabase';
 import {searchTitles, titleDetails} from './tmdb';
+import {searchAnime, animeDetails} from './jikan.js';
+import {contentTypes, ratingSource} from './contentTypes.js';
+import {groupForMalScore, watchStatuses} from './anime.js';
+import MalImport from './MalImport';
 
-const empty = {title:'', type:'TV Shows', group:'Favorites', year:'', genre:'', description:'', poster:'', rating:'', note:''};
+const empty = {title:'', type:'TV Shows', group:'Favorites', year:'', genre:'', description:'', poster:'', rating:'', note:'', malId:'', malScore:'', watchStatus:''};
 
 export default function Admin() {
   const [session, setSession] = useState(null);
@@ -16,6 +20,8 @@ export default function Admin() {
   const busy = Boolean(pending);
   const [form, setForm] = useState(empty);
   const [query, setQuery] = useState('');
+  const [lookupSource, setLookupSource] = useState('tmdb');
+  const sourceName = lookupSource === 'jikan' ? 'Jikan' : 'TMDB';
   const [results, setResults] = useState([]);
   const [searchState, setSearchState] = useState('idle');
   const [message, setMessage] = useState('');
@@ -52,16 +58,20 @@ export default function Admin() {
     const timer = setTimeout(async () => {
       setSearchState('loading');
       try {
-        const data = await searchTitles(query.trim(), controller.signal);
+        const data = await (lookupSource === 'jikan' ? searchAnime : searchTitles)(query.trim(), controller.signal);
         if (!controller.signal.aborted) { setResults(data); setSearchState('done'); }
       } catch (e) {
         if (!controller.signal.aborted) { setLookupError(e.message); setSearchState('error'); }
       }
     }, 400);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [query, session?.status, revision]);
+  }, [query, lookupSource, session?.status, revision]);
 
   const change = (key, value) => setForm(previous => ({...previous,[key]:value}));
+  function changeType(type) {
+    setLookupSource(type === 'Anime' ? 'jikan' : 'tmdb'); setQuery(''); setResults([]);
+    setForm(previous => ({...previous, type, ...((type === 'Anime') !== (previous.type === 'Anime') ? {rating:'',malId:'',malScore:'',watchStatus:''} : {})}));
+  }
   async function login(e) {
     e.preventDefault(); setPending('login'); setError('');
     try { await supabaseLogin(email.trim(),password); setPassword(''); }
@@ -69,18 +79,20 @@ export default function Admin() {
   }
   async function logout() {
     try {
-      await supabaseLogout(); setForm(empty); setQuery(''); setMessage(''); setError('');
+      await supabaseLogout(); setForm(empty); setQuery(''); setLookupSource('tmdb'); setMessage(''); setError('');
       setPublished(null); setDeleteMessage(''); setDeleteError('');
     } catch { setError('Could not sign out. Please try again.'); }
   }
   async function selectResult(result) {
     if (busy) return;
-    setPending('tmdb'); setLookupError(''); setError(''); setMessage(''); setPublished(null);
+    setPending('lookup'); setLookupError(''); setError(''); setMessage(''); setPublished(null);
     try {
-      const details = await titleDetails(result.id, result.kind);
-      setForm(previous => ({...previous,...details}));
+      const anime = result.kind === 'anime';
+      const source = anime ? 'Jikan' : 'TMDB';
+      const details = await (anime ? animeDetails(result.id) : titleDetails(result.id, result.kind));
+      setForm(previous => ({...previous,malId:'',malScore:'',watchStatus:'',...details}));
       setQuery(''); setResults([]);
-      setMessage(details.poster ? 'Details imported from TMDB. Review and edit anything before publishing.' : 'Details imported. TMDB has no poster for this title; you can add an image URL below.');
+      setMessage(details.poster ? `Details imported from ${source}. Review and edit anything before publishing.` : `Details imported. ${source} has no poster for this title; you can add an image URL below.`);
     } catch(e) { setLookupError(e.message); } finally { setPending(''); }
   }
   async function remove(item) {
@@ -100,7 +112,7 @@ export default function Admin() {
     const submitted = {...form, title:form.title.trim()};
     try {
       const result = await publishTitle(submitted);
-      setForm(empty); setQuery('');
+      setForm(empty); setQuery(''); setLookupSource('tmdb');
       setPublished({id:result.id, title:submitted.title, type:submitted.type, group:submitted.group});
       setCollectionRevision(x => x + 1);
     } catch(e) { setError((e.code === '42501' || e.code === 'PGRST301') ? 'Publishing was denied. Check your admin access and Supabase policies.' : e.message); } finally { setPending(''); }
@@ -114,25 +126,28 @@ export default function Admin() {
       {published && <div className="admin-alert success publish-confirmation" role="status" aria-live="polite" aria-atomic="true" tabIndex={-1} ref={confirmationRef}>
         <Check size={20} aria-hidden="true"/><div><strong>{publicationMessage(published)}</strong><div className="publish-confirmation-links"><a href={links.collection(published.type, published.group)}>View {published.type} → {published.group} ↗</a><a href={links.detail(published)}>View title ↗</a></div></div>
       </div>}
+      <MalImport disabled={busy || Boolean(deletingId)} titlesReady={!titlesLoading && !titlesError} titles={titles} onStart={()=>{setPending('mal');setPublished(null);setMessage('');}} onFinish={()=>{setPending('');setCollectionRevision(x=>x+1);}}/>
       <div className="admin-layout"><div className="admin-form-column">
-        <section className="admin-panel lookup-panel"><div className="panel-label"><span>01</span><div><h2>Find your title</h2><p>Search movies, TV shows and K-dramas to fill in the details.</p></div><Sparkles size={18}/></div>
-          <label className="field-label search-label">Search by title<div className="admin-search"><Search size={17}/><input type="search" value={query} disabled={busy} onChange={e=>setQuery(e.target.value)} placeholder="e.g. Pay it Forward (2000)" autoComplete="off" aria-describedby="tmdb-help"/>{(searchState === 'waiting' || searchState === 'loading') && <LoaderCircle className="spin" size={16} aria-label="Searching TMDB"/>}</div></label>
-          {pending === 'tmdb' && <p className="lookup-status" role="status"><LoaderCircle className="spin" size={14}/> Importing details from TMDB…</p>}
+        <section className="admin-panel lookup-panel"><div className="panel-label"><span>01</span><div><h2>Find your title</h2><p>Search movies, TV shows, K-dramas or anime to fill in the details.</p></div><Sparkles size={18}/></div>
+          <div className="lookup-sources" role="group" aria-label="Metadata source"><button type="button" aria-pressed={lookupSource === 'tmdb'} disabled={busy} onClick={()=>{setLookupSource('tmdb');setQuery('');setResults([]);}}>Movies &amp; TV · TMDB</button><button type="button" aria-pressed={lookupSource === 'jikan'} disabled={busy} onClick={()=>{setLookupSource('jikan');setQuery('');setResults([]);}}>Anime · Jikan</button></div>
+          <label className="field-label search-label">Search by title<div className="admin-search"><Search size={17}/><input type="search" value={query} disabled={busy} onChange={e=>setQuery(e.target.value)} maxLength={200} placeholder={lookupSource === 'jikan' ? 'e.g. Cowboy Bebop (1998)' : 'e.g. Pay it Forward (2000)'} autoComplete="off" aria-describedby="metadata-help"/>{(searchState === 'waiting' || searchState === 'loading') && <LoaderCircle className="spin" size={16} aria-label={`Searching ${sourceName}`}/>}</div></label>
+          {pending === 'lookup' && <p className="lookup-status" role="status"><LoaderCircle className="spin" size={14}/> Importing details from {sourceName}…</p>}
           {searchState === 'done' && <div className="search-results">{results.length ? results.map(result => <button type="button" key={`${result.kind}-${result.id}`} disabled={busy} onClick={()=>selectResult(result)}><span className="result-poster"><Film size={16}/>{result.poster && <img key={result.poster} src={result.poster} alt="" onError={e=>{e.currentTarget.style.display='none';}}/>}</span><span><strong>{result.title}</strong><small>{result.year || 'Year unavailable'} · {result.media}</small></span><span className="result-arrow">↗</span></button>) : <p role="status">No matches found. Try a different title or enter the details manually below.</p>}</div>}
           {lookupError && <div className="admin-alert error" role="alert">{lookupError} {searchState === 'error' && <button type="button" disabled={busy} onClick={()=>setRevision(x=>x+1)}>Retry</button>}</div>}
-          {!session.config?.tmdbApiKey && <div className="admin-alert">TMDB isn’t configured yet. Add a browser API key to <code>watchlist-config.json</code>, or enter details manually.</div>}
-          <div className="lookup-hint" id="tmdb-help">Powered by TMDB <span>·</span> Searches as you type. Select a match to import its details.</div>
+          {lookupSource === 'tmdb' && !session.config?.tmdbApiKey && <div className="admin-alert">TMDB isn’t configured yet. Add a browser API key to <code>watchlist-config.json</code>, or enter details manually.</div>}
+          <div className="lookup-hint" id="metadata-help">Powered by {sourceName}{lookupSource === 'jikan' && ' · MyAnimeList metadata, no API key needed'} <span>·</span> Searches as you type. Select a match to import its details.</div>
         </section>
         <form onSubmit={save}><section className="admin-panel details-panel"><div className="panel-label"><span>02</span><div><h2>Make it yours</h2><p>Everything is editable before you publish.</p></div></div>
           <fieldset disabled={busy} className="form-fields">
-          <div className="my-take-field"><label htmlFor="my-take" className="my-take-label"><Heart size={19} aria-hidden="true"/> My Take</label><p id="my-take-help">Your personal rating — separate from the TMDB score. Choose the section this title belongs in.</p>
+          <div className="my-take-field"><label htmlFor="my-take" className="my-take-label"><Heart size={19} aria-hidden="true"/> My Take</label><p id="my-take-help">Your personal rating — separate from the {ratingSource(form)} community score. Choose the section this title belongs in.</p>
             <select id="my-take" name="group" className="my-take-select" required value={form.group} onChange={e=>change('group',e.target.value)} aria-describedby="my-take-help my-take-destination">{myTakeOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
             <p id="my-take-destination" className="my-take-destination">Will appear in <strong>{form.type} → {form.group}</strong></p>
           </div>
           <label className="field-label">Title <i>*</i><input required maxLength={200} value={form.title} onChange={e=>change('title',e.target.value)} placeholder="Title of the show or film"/></label>
-          <div className="field-row"><label className="field-label">Content type <i>*</i><select value={form.type} onChange={e=>change('type',e.target.value)}><option>TV Shows</option><option>K-Dramas</option><option>Movies</option></select></label><label className="field-label">Release year<input maxLength={20} value={form.year} onChange={e=>change('year',e.target.value)} placeholder="e.g. 2006"/></label></div>
+          <div className="field-row"><label className="field-label">Content type <i>*</i><select value={form.type} onChange={e=>changeType(e.target.value)}>{contentTypes.map(type=><option key={type}>{type}</option>)}</select></label><label className="field-label">Release year<input maxLength={20} value={form.year} onChange={e=>change('year',e.target.value)} placeholder="e.g. 2006"/></label></div>
           <label className="field-label">Description<textarea maxLength={5000} value={form.description} onChange={e=>change('description',e.target.value)} placeholder="What is this story about?" rows={4}/></label>
-          <div className="field-row"><label className="field-label">Genre<input maxLength={1000} value={form.genre} onChange={e=>change('genre',e.target.value)} placeholder="e.g. Comedy · Drama"/></label><label className="field-label">TMDB rating <small> / 10</small><input type="number" min="0" max="10" step="any" value={form.rating ?? ''} onChange={e=>change('rating',e.target.value)} placeholder="e.g. 8.2"/></label></div>
+          <div className="field-row"><label className="field-label">Genre<input maxLength={1000} value={form.genre} onChange={e=>change('genre',e.target.value)} placeholder="e.g. Comedy · Drama"/></label><label className="field-label">{ratingSource(form)} community rating <small> / 10</small><input type="number" min="0" max="10" step="any" value={form.rating ?? ''} onChange={e=>change('rating',e.target.value)} placeholder="e.g. 8.2"/></label></div>
+          {form.type === 'Anime' && <div className="anime-fields"><div className="field-row"><label className="field-label">MAL anime ID <small>OPTIONAL</small><input type="number" min="1" max="2147483647" step="1" value={form.malId ?? ''} onChange={e=>change('malId',e.target.value)} placeholder="Filled by Jikan search"/></label><label className="field-label">My MAL score <small> / 10 · OPTIONAL</small><input type="number" min="1" max="10" step="1" value={form.malScore ?? ''} onChange={e=>{const score=e.target.value;setForm(previous=>({...previous,malScore:score,group:groupForMalScore(score) || previous.group}));}} placeholder="Blank means unscored"/></label></div><label className="field-label">My watch status<select value={form.watchStatus || ''} onChange={e=>change('watchStatus',e.target.value)}><option value="">Not specified</option>{watchStatuses.map(status=><option key={status}>{status}</option>)}</select></label><p className="mal-import-help">Entering a personal MAL score sets the matching My Take category. You can still choose My Take yourself before publishing.</p></div>}
           <label className="field-label">Poster image URL<input type="url" maxLength={1000} value={form.poster} onChange={e=>change('poster',e.target.value)} placeholder="https://..."/></label>
           <label className="field-label">Personal note <small>OPTIONAL</small><input maxLength={1000} value={form.note} onChange={e=>change('note',e.target.value)} placeholder="A thought to remember it by"/></label></fieldset>
           {error && <div className="admin-alert error" role="alert">{error}</div>}{message && <div className="admin-alert success" role="status"><Check size={15}/> {message}</div>}
@@ -147,7 +162,7 @@ export default function Admin() {
         {deleteMessage && <div className="admin-alert success" role="status"><Check size={15}/>{deleteMessage}</div>}
         {titles.length > 0 ? <div className="collection-grid">{titles.map(item => <article className="collection-card" key={item.id}>
           <span className="collection-poster"><Film size={16}/>{item.poster && <img key={item.poster} src={item.poster} alt="" loading="lazy" onError={e=>{e.currentTarget.style.display='none';}}/>}</span>
-          <div className="collection-info"><a href={links.detail(item)}>{item.title}</a><small>{item.year || 'Year unavailable'} · {item.type} → {item.group}</small></div>
+          <div className="collection-info"><a href={links.detail(item)}>{item.title}</a><small>{item.year || 'Year unavailable'} · {item.type} → {item.group}</small>{item.type === 'Anime' && <small>{item.malScore ? `My MAL score: ${item.malScore}/10` : 'Unscored'}{item.watchStatus && ` · ${item.watchStatus}`}</small>}</div>
           <button type="button" className="collection-delete" onClick={()=>remove(item)} disabled={busy || Boolean(deletingId)} aria-label={`Delete ${item.title}`}>{deletingId === item.id ? <LoaderCircle className="spin" size={15}/> : <Trash2 size={15}/>}<span>{deletingId === item.id ? 'Deleting…' : 'Delete'}</span></button>
         </article>)}</div> : !titlesLoading && !titlesError && <p className="collection-status">No published titles yet. Find one above to add it.</p>}
       </section>

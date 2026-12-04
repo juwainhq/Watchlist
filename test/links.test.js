@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {makeLinks} from '../src/links.js';
+import {contentTypes} from '../src/contentTypes.js';
 
 test('GitHub Pages links stay under the project base and use shareable query routes', () => {
   const links = makeLinks(true, '/Watchlist/');
@@ -26,7 +27,7 @@ test('Node server links preserve the original paths', () => {
 test('publish confirmations link to the exact public content type and section', () => {
   for (const staticPages of [false,true]) {
     const links = makeLinks(staticPages, '/watchlist/');
-    for (const type of ['TV Shows','K-Dramas','Movies']) for (const group of ['Favorites','Liked','Decent','Disliked']) {
+    for (const type of contentTypes) for (const group of ['Favorites','Liked','Decent','Disliked']) {
       const target = new URL(links.collection(type, group), 'https://example.com');
       assert.equal(target.pathname, staticPages ? '/watchlist/' : '/');
       assert.equal(target.searchParams.get('tab'), type);
