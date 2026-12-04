@@ -4,10 +4,10 @@ import {normalizePosterUrl} from './posterUrl.js';
 import {loadTitleMetadata} from './titleMetadata.js';
 import './poster.css';
 
-function PosterArtwork({title, type, year, malId, poster, group, note, priority}) {
+function PosterArtwork({title, type, year, malId, metadataState, poster, group, note, priority}) {
   const [src, setSrc] = useState(poster);
-  const [state, setState] = useState('loading');
-  const [lookup, setLookup] = useState(!poster);
+  const [state, setState] = useState(poster || !metadataState ? 'loading' : metadataState === 'pending' ? 'queued' : 'missing');
+  const [lookup, setLookup] = useState(!poster && !metadataState);
   useEffect(() => {
     if (!lookup) return;
     const controller = new AbortController();
@@ -27,11 +27,11 @@ function PosterArtwork({title, type, year, malId, poster, group, note, priority}
     else { setState('loading'); setLookup(true); }
   }
   return <div className="poster-wrap" data-poster-state={state}>
-    <div className="poster-fallback" role="img" aria-label={`${title}: ${state === 'loading' ? 'Loading poster' : 'Poster unavailable'}`} aria-hidden={state === 'ready'}>
+    <div className="poster-fallback" role="img" aria-label={`${title}: ${state === 'queued' ? 'Artwork queued' : state === 'loading' ? 'Loading poster' : 'Poster unavailable'}`} aria-hidden={state === 'ready'}>
       <span className="poster-placeholder-kicker">THE WATCHLIST</span>
       <Clapperboard size={30} aria-hidden="true"/>
       <span className="poster-placeholder-title">{title}</span>
-      <small>{state === 'loading' ? 'Loading artwork…' : 'Poster unavailable'}</small>
+      <small>{state === 'queued' ? 'Artwork queued…' : state === 'loading' ? 'Loading artwork…' : 'Poster unavailable'}</small>
     </div>
     {src && <img key={src} className="poster-image" src={src} alt={`${title} poster`} width="500" height="750" loading="eager" decoding="async" fetchPriority={priority ? 'high' : 'auto'} referrerPolicy="no-referrer" aria-hidden={state !== 'ready'} data-loaded={state === 'ready'} onLoad={()=>setState('ready')} onError={imageFailed}/>}
     {group === 'Favorites' && <span className="poster-heart"><Heart size={13} fill="currentColor"/></span>}
@@ -43,6 +43,6 @@ export default function Poster({item, priority = false}) {
   const poster = normalizePosterUrl(item.poster);
   // A new record/URL resets image state immediately. A new object from a public
   // collection refresh does not restart the same lookup or flash old artwork.
-  const key = JSON.stringify([item.title, item.type, String(item.year || ''), item.malId, poster]);
-  return <PosterArtwork key={key} title={item.title} type={item.type} year={item.year} malId={item.malId} poster={poster} group={item.group} note={item.note} priority={priority}/>;
+  const key = JSON.stringify([item.title, item.type, String(item.year || ''), item.malId, item.metadataState, poster]);
+  return <PosterArtwork key={key} title={item.title} type={item.type} year={item.year} malId={item.malId} metadataState={item.metadataState} poster={poster} group={item.group} note={item.note} priority={priority}/>;
 }

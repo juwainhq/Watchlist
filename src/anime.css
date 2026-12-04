@@ -47,7 +47,7 @@
 .mal-import-progress svg { flex-shrink: 0; }
 .mal-import-progress progress { display: block; width: 100%; height: 9px; accent-color: #c4d58e; }
 .mal-import-progress > div { display: flex; align-items: center; gap: 18px; justify-content: space-between; }
-.mal-import-progress button { white-space: nowrap; }
+.mal-import-progress button { white-space: normal; max-width: 100%; text-align: left; }
 .mal-import-report { display: flex; align-items: flex-start; gap: 10px; padding: 17px; }
 .mal-import-report > svg { flex-shrink: 0; margin-top: 2px; }
 .mal-import-report > div { min-width: 0; overflow-wrap: anywhere; }
@@ -76,3 +76,17 @@
   .sidebar .brand small { display: none; }
   .side-nav button { padding: 8px; }
 }
+
+/* Saving and enrichment are independent, so keep the confirmed-save meter
+   visible at 100% while the second phase progresses underneath it. */
+.mal-import-progress > .mal-progress-meter { display: block; }
+.mal-progress-meter > div { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 12px; color: #e0eccc; }
+.mal-progress-meter span { color: #b2c0a2; font-variant-numeric: tabular-nums; }
+.mal-progress-meter progress { display: block; width: 100%; height: 10px; margin: 12px 0; border: 0; border-radius: 5px; accent-color: #c4d58e; overflow: hidden; }
+.mal-progress-meter progress::-webkit-progress-bar { background: #283320; border-radius: 5px; }
+.mal-progress-meter progress::-webkit-progress-value { background: #c4d58e; border-radius: 5px; }
+.mal-progress-meter progress::-moz-progress-bar { background: #c4d58e; border-radius: 5px; }
+.mal-details-progress { border-style: dashed; background: rgba(121, 148, 60, .06); }
+.mal-details-progress h3 { font-size: 13px; margin: 0 0 12px; }
+.mal-details-report { display: block; background: rgba(130, 160, 90, .07); border: 1px solid rgba(160, 187, 132, .2); color: #c3d3b0; }
+.mal-details-report p { margin: 7px 0 0; line-height: 1.7; overflow-wrap: anywhere; }

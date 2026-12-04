@@ -29,7 +29,7 @@ function App(){
  const [added,setAdded]=useState([]);
  const [loadError,setLoadError]=useState('');
  const [collectionReady,setCollectionReady]=useState(false);
- useEffect(() => subscribeTitles(items => {setAdded(items); setLoadError(''); setCollectionReady(true);}, error => {setLoadError(error.message || 'Unable to load saved titles.'); setCollectionReady(true);}), []);
+ useEffect(() => subscribeTitles(items => {setAdded(items); setLoadError(''); setCollectionReady(true);}, error => {setLoadError(error.message || 'Unable to load saved titles.'); setCollectionReady(true);}, {pollForMetadata:true}), []);
  // Honor section links after saved titles load, so earlier groups cannot shift
  // the destination below the viewport. Later focus refreshes should not jump.
  useEffect(() => {

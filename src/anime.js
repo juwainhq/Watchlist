@@ -27,3 +27,10 @@ export function groupForMalEntry({malScore, watchStatus}) {
   const unscored = malScore == null || ((typeof malScore === 'string' || typeof malScore === 'number') && Number(malScore) === 0);
   return unscored ? fallback : null;
 }
+
+// NULL is legacy/manual metadata. Managed imports explicitly record pending,
+// ready (including a genuine no-artwork response), or failed for safe resumption.
+export function needsAnimeMetadata(item) {
+  return item?.type === 'Anime' && validMalId(item.malId) && Boolean(item.id)
+    && (['pending','failed'].includes(item.metadataState) || (!item.metadataState && (!item.poster || !item.description)));
+}
