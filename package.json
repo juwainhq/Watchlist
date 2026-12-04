@@ -13,6 +13,7 @@
   "dependencies": {
     "@supabase/supabase-js": "^2.120.0",
     "@vitejs/plugin-react": "latest",
+    "fast-xml-parser": "^5.12.1",
     "lucide-react": "latest",
     "react": "latest",
     "react-dom": "latest",

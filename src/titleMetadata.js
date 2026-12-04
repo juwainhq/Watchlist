@@ -1,13 +1,17 @@
 import {bundledDetails} from './tmdb.js';
 import {normalizePosterUrl} from './posterUrl.js';
+import {animeMetadata} from './jikan.js';
+import {contentTypes} from './contentTypes.js';
+import {validMalId} from './anime.js';
 
-const STORAGE_KEY = 'watchlist:tmdb-metadata:v1';
+const STORAGE_KEY = 'watchlist:title-metadata:v2';
 const CACHE_TTL = 24 * 60 * 60 * 1000;
 const MAX_ENTRIES = 150;
 
 function validDetails(data) {
   return data && ['title','year','description','genre','poster','type'].every(key => typeof data[key] === 'string')
-    && ['Movies','TV Shows','K-Dramas'].includes(data.type)
+    && contentTypes.includes(data.type)
+    && (data.type !== 'Anime' || validMalId(data.malId))
     && (!data.poster || normalizePosterUrl(data.poster) === data.poster)
     && (data.rating === '' || (Number.isFinite(data.rating) && data.rating >= 0 && data.rating <= 10));
 }
@@ -77,13 +81,13 @@ export function createMetadataLoader(lookup, {concurrency = 4, timeout = 12000, 
     signal?.throwIfAborted();
     hydrate();
     prune();
-    const key = JSON.stringify([item.type, item.title, String(item.year || '')]);
+    const key = JSON.stringify(item.type === 'Anime' && validMalId(item.malId) ? ['Anime','mal',Number(item.malId)] : [item.type, item.title, String(item.year || '')]);
     if (refresh) cache.delete(key);
     const cached = cache.get(key);
     if (cached) return cached.data;
     let promise = pending.get(key);
     if (!promise) {
-      promise = new Promise((resolve, reject) => queue.push({key, item:{title:item.title,type:item.type,year:item.year}, resolve, reject}));
+      promise = new Promise((resolve, reject) => queue.push({key, item:{title:item.title,type:item.type,year:item.year, ...(item.type === 'Anime' ? {malId:item.malId} : {})}, resolve, reject}));
       pending.set(key, promise);
       pump();
     }
@@ -91,4 +95,4 @@ export function createMetadataLoader(lookup, {concurrency = 4, timeout = 12000, 
   };
 }
 
-export const loadTitleMetadata = createMetadataLoader(bundledDetails);
+export const loadTitleMetadata = createMetadataLoader((item, signal) => item.type === 'Anime' ? animeMetadata(item, signal) : bundledDetails(item, signal));

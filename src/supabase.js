@@ -1,8 +1,9 @@
 import {createClient} from '@supabase/supabase-js';
 import {getSiteConfig, hasSupabaseConfig} from './config.js';
 import {normalizePosterUrl} from './posterUrl.js';
+import {validMalId, watchStatuses} from './anime.js';
 
-const toDbType = {'TV Shows':'TV Show', 'K-Dramas':'K-Drama', Movies:'Movie'};
+const toDbType = {'TV Shows':'TV Show', 'K-Dramas':'K-Drama', Movies:'Movie', Anime:'Anime'};
 const fromDbType = Object.fromEntries(Object.entries(toDbType).map(([ui,db])=>[db,ui]));
 const toDbCategory = {Favorites:'Favorite', Liked:'Liked', Decent:'Decent', Disliked:'Disliked'};
 const fromDbCategory = Object.fromEntries(Object.entries(toDbCategory).map(([ui,db])=>[db,ui]));
@@ -15,7 +16,11 @@ export function getServices() {
   return servicesPromise;
 }
 export function fromShow(row) {
-  return {id:row.id,title:row.title,type:fromDbType[row.type],group:fromDbCategory[row.category],poster:normalizePosterUrl(row.poster_url),description:row.description || '',genre:row.genre || '',rating:row.tmdb_rating == null ? null : Number(row.tmdb_rating),year:row.release_year || '',note:row.note || ''};
+  const anime = row.type === 'Anime';
+  const rating = anime ? row.mal_rating : row.tmdb_rating;
+  return {id:row.id,title:row.title,type:fromDbType[row.type],group:fromDbCategory[row.category],poster:normalizePosterUrl(row.poster_url),description:row.description || '',genre:row.genre || '',rating:rating == null ? null : Number(rating),year:row.release_year || '',note:row.note || '',
+    ...(anime ? {malId:row.mal_id == null ? null : Number(row.mal_id), malScore:row.mal_score == null ? null : Number(row.mal_score), watchStatus:row.watch_status || ''} : {}),
+  };
 }
 export function normalizeTitle(input) {
   const title = typeof input.title === 'string' ? input.title.trim() : '';
@@ -32,7 +37,17 @@ export function normalizeTitle(input) {
   }
   const rating = input.rating === '' || input.rating == null ? null : Number(input.rating);
   if (rating !== null && (!Number.isFinite(rating) || rating < 0 || rating > 10)) throw new Error('Rating must be between 0 and 10.');
-  return {title,type,category,poster_url:fields.poster,description:fields.description,genre:fields.genre,tmdb_rating:rating,release_year:fields.year,note:fields.note};
+  const values = {title,type,category,poster_url:fields.poster,description:fields.description,genre:fields.genre,tmdb_rating:rating,release_year:fields.year,note:fields.note};
+  if (type === 'Anime') {
+    const malId = input.malId === '' || input.malId == null ? null : input.malId;
+    const malScore = input.malScore === '' || input.malScore == null ? null : Number(input.malScore);
+    const watchStatus = input.watchStatus === '' || input.watchStatus == null ? null : input.watchStatus;
+    if (malId !== null && !validMalId(malId)) throw new Error('Enter a positive MAL anime ID.');
+    if (malScore !== null && (!Number.isInteger(malScore) || malScore < 1 || malScore > 10)) throw new Error('Personal MAL score must be 1–10, or blank for unscored.');
+    if (watchStatus !== null && !watchStatuses.includes(watchStatus)) throw new Error('Invalid MAL watch status.');
+    Object.assign(values, {tmdb_rating:null, mal_rating:rating, mal_id:malId === null ? null : Number(malId), mal_score:malScore, watch_status:watchStatus});
+  }
+  return values;
 }
 export async function listShows(client) {
   const rows = [];
@@ -48,8 +63,25 @@ export async function listShows(client) {
 export async function insertShow(client,input) {
   const values = normalizeTitle(input);
   const {data,error} = await client.from('shows').insert(values).select('id').single();
-  if (error) throw error;
+  if (error) {
+    if (error.code === '23505' && values.mal_id) throw new Error('This MAL anime is already published. Re-import its MAL export to update its score and status, or delete it before adding it again.');
+    throw error;
+  }
   return data;
+}
+export async function upsertAnimeShow(client, input) {
+  if (input.type !== 'Anime' || !validMalId(input.malId)) throw new Error('An Anime title with a MAL ID is required for import.');
+  const values = normalizeTitle(input);
+  // Omit notes from the conflict update; an XML import must not erase curation.
+  delete values.note;
+  const {data,error} = await client.from('shows').upsert(values, {onConflict:'mal_id'}).select('id,mal_id').single();
+  if (error) throw error;
+  if (!data?.id || data.mal_id !== values.mal_id) throw new Error('Supabase did not confirm this anime was saved. Refresh and retry the import.');
+  return data;
+}
+export async function upsertMalTitle(input) {
+  const {client} = await getServices();
+  return upsertAnimeShow(client, input);
 }
 export async function deleteShow(client, id) {
   if (typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new Error('Invalid title id.');

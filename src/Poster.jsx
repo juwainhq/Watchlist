@@ -4,7 +4,7 @@ import {normalizePosterUrl} from './posterUrl.js';
 import {loadTitleMetadata} from './titleMetadata.js';
 import './poster.css';
 
-function PosterArtwork({title, type, year, poster, group, note, priority}) {
+function PosterArtwork({title, type, year, malId, poster, group, note, priority}) {
   const [src, setSrc] = useState(poster);
   const [state, setState] = useState('loading');
   const [lookup, setLookup] = useState(!poster);
@@ -13,14 +13,14 @@ function PosterArtwork({title, type, year, poster, group, note, priority}) {
     const controller = new AbortController();
     // Also recover an existing but broken image. Refresh bypasses stale cached
     // artwork; a failed replacement goes to the placeholder, never a retry loop.
-    loadTitleMetadata({title,type,year}, controller.signal, {refresh:Boolean(poster)}).then(details => {
+    loadTitleMetadata({title,type,year,malId}, controller.signal, {refresh:Boolean(poster)}).then(details => {
       if (controller.signal.aborted) return;
       const url = normalizePosterUrl(details.poster);
       setSrc(url);
       setState(url ? 'loading' : 'missing');
     }).catch(() => { if (!controller.signal.aborted) setState('missing'); });
     return () => controller.abort();
-  }, [lookup, title, type, year, poster]);
+  }, [lookup, title, type, year, malId, poster]);
   function imageFailed() {
     setSrc('');
     if (lookup) setState('missing');
@@ -43,6 +43,6 @@ export default function Poster({item, priority = false}) {
   const poster = normalizePosterUrl(item.poster);
   // A new record/URL resets image state immediately. A new object from a public
   // collection refresh does not restart the same lookup or flash old artwork.
-  const key = JSON.stringify([item.title, item.type, String(item.year || ''), poster]);
-  return <PosterArtwork key={key} title={item.title} type={item.type} year={item.year} poster={poster} group={item.group} note={item.note} priority={priority}/>;
+  const key = JSON.stringify([item.title, item.type, String(item.year || ''), item.malId, poster]);
+  return <PosterArtwork key={key} title={item.title} type={item.type} year={item.year} malId={item.malId} poster={poster} group={item.group} note={item.note} priority={priority}/>;
 }
