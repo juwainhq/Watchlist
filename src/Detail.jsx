@@ -3,7 +3,7 @@ import {ArrowLeft, ArrowUpRight, Bookmark, Heart, Star, Sparkles} from 'lucide-r
 import {collection} from './data';
 import Poster from './Poster';
 import {links} from './links';
-import {getTitle} from './firebase';
+import {getTitle} from './supabase';
 import {bundledDetails} from './tmdb';
 
 const labels = {Favorites:'Favorite', Liked:'Liked', Decent:'Decent', Disliked:'Disliked'};

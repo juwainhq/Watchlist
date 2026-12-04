@@ -1,0 +1,105 @@
+import {createClient} from '@supabase/supabase-js';
+import {getSiteConfig, hasSupabaseConfig} from './config.js';
+
+const toDbType = {'TV Shows':'TV Show', 'K-Dramas':'K-Drama', Movies:'Movie'};
+const fromDbType = Object.fromEntries(Object.entries(toDbType).map(([ui,db])=>[db,ui]));
+const toDbCategory = {Favorites:'Favorite', Liked:'Liked', Decent:'Decent', Disliked:'Disliked'};
+const fromDbCategory = Object.fromEntries(Object.entries(toDbCategory).map(([ui,db])=>[db,ui]));
+let servicesPromise;
+export function getServices() {
+  if (!servicesPromise) servicesPromise = getSiteConfig().then(config => {
+    if (!hasSupabaseConfig(config)) throw new Error('Supabase is not configured. Set its public project URL and anon key in watchlist-config.json.');
+    return {client:createClient(config.supabaseUrl,config.supabaseAnonKey),config};
+  }).catch(error => {servicesPromise = undefined; throw error;});
+  return servicesPromise;
+}
+export function fromShow(row) {
+  return {id:row.id,title:row.title,type:fromDbType[row.type],group:fromDbCategory[row.category],poster:row.poster_url || '',description:row.description || '',genre:row.genre || '',rating:row.tmdb_rating == null ? null : Number(row.tmdb_rating),year:row.release_year || '',note:row.note || ''};
+}
+export function normalizeTitle(input) {
+  const title = typeof input.title === 'string' ? input.title.trim() : '';
+  const type = toDbType[input.type], category = toDbCategory[input.group];
+  if (!title || title.length > 200 || !type || !category) throw new Error('A title, content type and category are required.');
+  const fields = {};
+  for (const [name,max] of Object.entries({year:20,genre:1000,description:5000,poster:1000,note:1000})) {
+    if (typeof input[name] !== 'string' || input[name].trim().length > max) throw new Error(`Invalid ${name}.`);
+    fields[name] = input[name].trim();
+  }
+  if (fields.poster) { try { if (!['http:','https:'].includes(new URL(fields.poster).protocol)) throw new Error(); } catch { throw new Error('Enter a valid HTTP or HTTPS poster URL.'); } }
+  const rating = input.rating === '' || input.rating == null ? null : Number(input.rating);
+  if (rating !== null && (!Number.isFinite(rating) || rating < 0 || rating > 10)) throw new Error('Rating must be between 0 and 10.');
+  return {title,type,category,poster_url:fields.poster,description:fields.description,genre:fields.genre,tmdb_rating:rating,release_year:fields.year,note:fields.note};
+}
+export async function listShows(client) {
+  const rows = [];
+  const pageSize = 100;
+  for (let offset = 0; ; offset += pageSize) {
+    const {data,error} = await client.from('shows').select('*').order('created_at',{ascending:false}).order('id',{ascending:false}).range(offset,offset + pageSize - 1);
+    if (error) throw error;
+    rows.push(...data);
+    if (data.length < pageSize) break;
+  }
+  return rows.map(fromShow).filter(item => item.type && item.group);
+}
+export async function insertShow(client,input) {
+  const values = normalizeTitle(input);
+  const {data,error} = await client.from('shows').insert(values).select('id').single();
+  if (error) throw error;
+  return data;
+}
+export function subscribeTitles(onData,onError) {
+  let active = true, sequence = 0;
+  async function refresh() {
+    const current = ++sequence;
+    try {
+      const {client} = await getServices();
+      const data = await listShows(client);
+      if (active && current === sequence) onData(data);
+    } catch(error) {if (active && current === sequence) onError(error);}
+  }
+  refresh();
+  const onFocus = () => refresh();
+  if (typeof window !== 'undefined') window.addEventListener('focus',onFocus);
+  return () => {active = false; sequence++; if (typeof window !== 'undefined') window.removeEventListener('focus',onFocus);};
+}
+export async function getTitle(id) {
+  if (typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return null;
+  const {client} = await getServices();
+  const {data,error} = await client.from('shows').select('*').eq('id',id).maybeSingle();
+  if (error) throw error;
+  return data ? fromShow(data) : null;
+}
+export function observeAdmin(onState) {
+  let active = true, subscription, revision = 0;
+  getServices().then(({client,config}) => {
+    if (!active) return;
+    const verify = async (session, current) => {
+      if (!session?.user) { if (active && current === revision) onState({status:'signed-out',config}); return; }
+      try {
+        const {data,error} = await client.from('watchlist_admins').select('user_id').eq('user_id',session.user.id).maybeSingle();
+        if (error) throw error;
+        if (active && current === revision) onState({status:data ? 'signed-in' : 'unauthorized',config});
+      } catch {
+        if (active && current === revision) onState({status:'error',message:'Could not verify admin access. Check Supabase permissions and connection.',config});
+      }
+    };
+    // Defer database calls outside the auth callback to avoid SDK auth deadlocks.
+    const result = client.auth.onAuthStateChange((_event,session) => { const current = ++revision; setTimeout(()=>{if (active && current === revision) verify(session,current);},0); });
+    subscription = result.data.subscription;
+  }).catch(error => {if (active) onState({status:'setup',message:error.message});});
+  return () => {active = false; revision++; subscription?.unsubscribe();};
+}
+export async function login(email,password) {
+  const {client} = await getServices();
+  const {error} = await client.auth.signInWithPassword({email,password});
+  if (error) throw error;
+}
+export async function logout() {
+  const {client} = await getServices();
+  const {error} = await client.auth.signOut();
+  if (error) throw error;
+}
+export async function publishTitle(input) {
+  const {client} = await getServices();
+  return insertShow(client,input);
+}
