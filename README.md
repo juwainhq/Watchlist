@@ -20,3 +20,9 @@ SQLite data defaults to `./data/watchlist.sqlite`, which is ignored by Git. Set 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 Every poster links to a shareable detail page. Saved additions use their edited metadata; the original bundled titles load their synopsis, genres, poster and audience rating from TMDB on demand when a server-side key is configured. The lookup checks the title and year before displaying a match and caches successful responses for 24 hours. Personal categories and notes always come from the watchlist. If TMDB cannot be reached or matched, the page still shows the curated information and indicates which details are unavailable.
+
+## GitHub Pages (static collection)
+
+In the repository's **Settings → Pages**, select **GitHub Actions** as the build and deployment source. Once this workflow is pushed, `.github/workflows/pages.yml` builds and deploys `dist/` on every branch push, or can be run manually from Actions. Because *any branch push* publishes that branch to the live site, restrict the workflow's `push` branches if you want only `main` to deploy. The workflow uses Pages' configured base path, so project sites such as `/Watchlist/` work as well as root or custom-domain sites. Do not upload the repository's source `index.html` as the published site.
+
+GitHub Pages cannot run the Node API or SQLite. The Pages build is therefore a read-only version of the bundled collection: the admin login/publishing, saved database entries, and live TMDB detail lookup require the Node server described above. The site explicitly indicates this in its UI. To use those features publicly, deploy the full application to a Node host with persistent storage rather than GitHub Pages.

@@ -1,6 +1,7 @@
 import React, {useEffect, useState} from 'react';
 import {ArrowLeft, Bookmark, Check, Clapperboard, ExternalLink, Film, LoaderCircle, LockKeyhole, LogOut, Search, Sparkles} from 'lucide-react';
 import {sections} from './data';
+import {links, staticPages} from './links';
 
 const empty = {title:'', type:'TV Shows', group:'Favorites', year:'', genre:'', description:'', poster:'', rating:'', note:''};
 const kindFor = type => type === 'Movies' ? 'movie' : 'tv';
@@ -25,7 +26,7 @@ export default function Admin() {
   const [publishedId, setPublishedId] = useState(null);
   const [lookupError, setLookupError] = useState('');
   const [revision, setRevision] = useState(0);
-  useEffect(() => { api('/api/admin/session').then(setSession).catch(() => setSession({authenticated:false, unavailable:true})); }, []);
+  useEffect(() => { if (staticPages) return; api('/api/admin/session').then(setSession).catch(() => setSession({authenticated:false, unavailable:true})); }, []);
   useEffect(() => {
     if (!session?.authenticated || query.trim().length < 2) { setResults([]); setSearchState('idle'); return; }
     const controller = new AbortController();
@@ -59,8 +60,8 @@ export default function Admin() {
     } catch(e) { setError(e.message); } finally { setBusy(false); }
   }
   return <div className="admin-page">
-    <header className="admin-header"><a className="admin-brand" href="/"><span><Bookmark size={17} fill="currentColor"/></span> the watchlist<b>.</b></a><a className="back-link" href="/"><ArrowLeft size={15}/> Back to the collection</a></header>
-    {!session ? <div className="admin-loading">Loading admin panel…</div> : !session.authenticated ? <main className="login-shell"><div className="login-card"><div className="admin-kicker"><LockKeyhole size={15}/> PRIVATE SPACE</div><h1>Welcome back<span>.</span></h1><p>Sign in to curate your collection.</p>
+    <header className="admin-header"><a className="admin-brand" href={links.home}><span><Bookmark size={17} fill="currentColor"/></span> the watchlist<b>.</b></a><a className="back-link" href={links.home}><ArrowLeft size={15}/> Back to the collection</a></header>
+    {staticPages ? <main className="login-shell"><div className="login-card"><div className="admin-kicker"><LockKeyhole size={15}/> ADMIN ACCESS</div><h1>Admin needs a server<span>.</span></h1><p>GitHub Pages only hosts static files. Run the app with its Node server to sign in, fetch TMDB details, and publish titles.</p><a className="back-link" href={links.home}><ArrowLeft size={15}/> Back to the collection</a></div></main> : !session ? <div className="admin-loading">Loading admin panel…</div> : !session.authenticated ? <main className="login-shell"><div className="login-card"><div className="admin-kicker"><LockKeyhole size={15}/> PRIVATE SPACE</div><h1>Welcome back<span>.</span></h1><p>Sign in to curate your collection.</p>
       {session.unavailable ? <div className="admin-alert error">The admin service is unavailable. Start the application server and try again.</div> : <form onSubmit={login}><label>Admin password<input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required disabled={!session.configured}/></label>{!session.configured && <div className="admin-alert">Admin access isn’t configured yet. Set <code>ADMIN_PASSWORD</code> on the server.</div>}{error && <div className="admin-alert error" role="alert">{error}</div>}<button className="admin-primary" disabled={busy || !session.configured}>{busy?'Signing in…':'Sign in'} <span>→</span></button></form>}</div></main> : <main className="admin-main">
       <div className="admin-heading"><div><div className="admin-kicker"><span/> THE CURATOR'S DESK</div><h1>Add a story<span>.</span></h1><p>Find a title, make it yours, and add it to the collection.</p></div><button className="signout" onClick={logout}><LogOut size={15}/> Sign out</button></div>
       <div className="admin-layout"><div className="admin-form-column">
@@ -79,10 +80,10 @@ export default function Admin() {
           <div className="field-row"><label className="field-label">Genre<input maxLength={1000} value={form.genre} onChange={e=>change('genre',e.target.value)} placeholder="e.g. Comedy · Drama"/></label><label className="field-label">TMDB rating <small> / 10</small><input type="number" min="0" max="10" step="any" value={form.rating ?? ''} onChange={e=>change('rating',e.target.value)} placeholder="e.g. 8.2"/></label></div>
           <label className="field-label">Poster image URL<input type="url" maxLength={1000} value={form.poster} onChange={e=>change('poster',e.target.value)} placeholder="https://..."/></label>
           <label className="field-label">Personal note <small>OPTIONAL</small><input maxLength={1000} value={form.note} onChange={e=>change('note',e.target.value)} placeholder="A thought to remember it by"/></label></fieldset>
-          {error && <div className="admin-alert error" role="alert">{error}</div>}{message && <div className="admin-alert success" role="status"><Check size={15}/> {message} {publishedId && <a className="published-link" href={`/title?id=${publishedId}`}>View title ↗</a>}</div>}
+          {error && <div className="admin-alert error" role="alert">{error}</div>}{message && <div className="admin-alert success" role="status"><Check size={15}/> {message} {publishedId && <a className="published-link" href={links.detail({id:publishedId})}>View title ↗</a>}</div>}
           <div className="save-row"><p><i>*</i> Required fields</p><button className="admin-primary" disabled={busy}>{busy ? 'Working…' : 'Publish to site'} <span>→</span></button></div>
         </section></form>
-      </div><aside className="admin-preview"><div className="preview-title"><span>THE PREVIEW</span><span>✳</span></div><p>A LITTLE SNEAK PEEK</p><div className="preview-poster">{form.poster ? <img key={form.poster} src={form.poster} alt="Poster preview" onError={e=>{e.currentTarget.style.display='none'}}/> : <><Clapperboard size={28}/><span>Your poster will appear here</span></>}</div><h3>{form.title || 'Your next story'}</h3><div className="preview-meta">{form.year || 'Year'} <span>·</span> {form.genre || 'Genre'}</div><div className="preview-tag">♡ {form.group}</div><div className="preview-divider"/><p className="preview-note">A good collection is made one story at a time.</p><a href="/">View collection <ExternalLink size={13}/></a></aside></div>
+      </div><aside className="admin-preview"><div className="preview-title"><span>THE PREVIEW</span><span>✳</span></div><p>A LITTLE SNEAK PEEK</p><div className="preview-poster">{form.poster ? <img key={form.poster} src={form.poster} alt="Poster preview" onError={e=>{e.currentTarget.style.display='none'}}/> : <><Clapperboard size={28}/><span>Your poster will appear here</span></>}</div><h3>{form.title || 'Your next story'}</h3><div className="preview-meta">{form.year || 'Year'} <span>·</span> {form.genre || 'Genre'}</div><div className="preview-tag">♡ {form.group}</div><div className="preview-divider"/><p className="preview-note">A good collection is made one story at a time.</p><a href={links.home}>View collection <ExternalLink size={13}/></a></aside></div>
       <footer className="admin-footer">THE WATCHLIST <span>✳</span> CURATED WITH CARE <span>©</span> YOUR PERSONAL COLLECTION</footer>
     </main>}
   </div>
