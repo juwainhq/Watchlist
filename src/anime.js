@@ -16,3 +16,14 @@ export function normalizeWatchStatus(value) {
   const key = String(value ?? '').toLowerCase().replace(/[\s_-]+/g, '');
   return ({'1':'Watching', '2':'Completed', '3':'On Hold', '4':'Dropped', '6':'Plan to Watch', watching:'Watching', currentlywatching:'Watching', completed:'Completed', onhold:'On Hold', dropped:'Dropped', plantowatch:'Plan to Watch'})[key] || null;
 }
+
+// A score still takes priority. Unscored watched titles use their list status
+// without inventing a personal score or treating MAL's zero as a dislike.
+export function groupForMalEntry({malScore, watchStatus}) {
+  const fallback = {Completed:'Liked', Watching:'Liked', 'On Hold':'Decent', Dropped:'Disliked'}[normalizeWatchStatus(watchStatus)];
+  if (!fallback) return null;
+  const scored = groupForMalScore(malScore);
+  if (scored) return scored;
+  const unscored = malScore == null || ((typeof malScore === 'string' || typeof malScore === 'number') && Number(malScore) === 0);
+  return unscored ? fallback : null;
+}

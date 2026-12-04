@@ -1,13 +1,13 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {ArrowDownToLine, Check, FileUp, LoaderCircle} from 'lucide-react';
-import {MAX_MAL_FILE_SIZE, parseMalXml, planMalImport, importMalEntries} from './malImport.js';
+import {DEFAULT_MAL_IMPORT_SCOPE, MAX_MAL_FILE_SIZE, parseMalXml, planMalImport, importMalEntries} from './malImport.js';
 import {links} from './links';
 
 export default function MalImport({disabled, titlesReady, titles, onStart, onFinish}) {
   const [open, setOpen] = useState(false);
   const [parsed, setParsed] = useState(null);
   const [filename, setFilename] = useState('');
-  const [scope, setScope] = useState('completed');
+  const [scope, setScope] = useState(DEFAULT_MAL_IMPORT_SCOPE);
   const [error, setError] = useState('');
   const [reading, setReading] = useState(false);
   const [running, setRunning] = useState(false);
@@ -58,14 +58,15 @@ export default function MalImport({disabled, titlesReady, titles, onStart, onFin
     {open && <div id="mal-import-content" className="mal-import-content">
       <p className="mal-import-intro">Jikan’s old username-list endpoint is discontinued. This export-based import needs no MAL login or API key.</p>
       <ol className="mal-import-steps"><li><a href="https://myanimelist.net/panel.php?go=export" target="_blank" rel="noreferrer">Export your anime list from MAL ↗</a></li><li>Unzip/decompress the download, then choose its <strong>.xml</strong> file below.</li><li>Review the scope and publish. Re-import a fresh export whenever your list changes.</li></ol>
-      <div className="field-row"><label className="field-label">MAL anime XML export<input type="file" accept=".xml,application/xml,text/xml" disabled={disabled || running || reading} onChange={chooseFile} aria-describedby="mal-file-help"/></label><label className="field-label">Which watched anime?<select value={scope} disabled={disabled || running} onChange={e=>{setScope(e.target.value);setReport(null);}}><option value="completed">Completed only</option><option value="started">Completed, watching, on hold & dropped</option></select></label></div>
+      <div className="field-row"><label className="field-label">MAL anime XML export<input type="file" accept=".xml,application/xml,text/xml" disabled={disabled || running || reading} onChange={chooseFile} aria-describedby="mal-file-help"/></label><label className="field-label">Which watched anime?<select value={scope} disabled={disabled || running} onChange={e=>{setScope(e.target.value);setReport(null);}}><option value="started">All watched: completed, watching, on hold & dropped</option><option value="completed">Completed only</option></select></label></div>
       <p className="mal-import-help" id="mal-file-help">Maximum 10 MB. The XML is read locally; account details, comments, tags and dates are not uploaded. Only the selected titles and their public watchlist fields are saved.</p>
       {reading && <p role="status" className="lookup-status"><LoaderCircle size={14} className="spin"/> Reading export…</p>}
       {plan && <div className="mal-import-review">
         <h3>{plan.entries.length} anime ready to import{parsed.username ? ` from ${parsed.username}` : ''}</h3><p className="mal-import-help">{filename} · {parsed.total} entries in the export. All imported titles will be public under <strong>Anime</strong>.</p>
         <div className="mal-category-counts">{Object.entries(plan.groups).map(([group,count])=><span key={group}><strong>{count}</strong> {group}</span>)}</div>
-        <p className="mal-score-map">9–10 → Favorite · 7–8 → Liked · 5–6 → Decent · 1–4 → Disliked</p>
-        <p className="mal-import-help">{skipped} skipped: {plan.skipped.status} outside the selected watch statuses (including plan-to-watch), {plan.skipped.unscored} unscored, {plan.skipped.invalid} invalid, {plan.skipped.duplicates} duplicate IDs. A MAL score of 0 means unscored, not Disliked.</p>
+        <p className="mal-score-map">Scored anime: 9–10 → Favorite · 7–8 → Liked · 5–6 → Decent · 1–4 → Disliked</p>
+        <p className="mal-import-help">{plan.unscored} unscored anime included. For a score of 0 or no score: Completed → Liked · Watching → Liked · On Hold → Decent · Dropped → Disliked. The personal score stays blank.</p>
+        <p className="mal-import-help">{skipped} skipped: {plan.skipped.status} outside the selected watch statuses (including plan-to-watch), {plan.skipped.invalid} invalid, {plan.skipped.duplicates} duplicate IDs. Entries are never skipped just because they are unscored.</p>
         <p className="mal-import-help">Matching MAL IDs are updated, never duplicated. Scores, watch status and My Take are refreshed; existing notes and artwork are kept. Nothing is deleted, including skipped titles.</p>
         {!titlesReady && <p className="mal-import-help" role="status">Wait for your published titles to load before importing. Retry the collection below if it could not load.</p>}
         {!running && <button type="button" className="admin-primary" disabled={disabled || !titlesReady || !plan.entries.length} onClick={runImport}>Import {plan.entries.length} anime <span>→</span></button>}
