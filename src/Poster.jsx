@@ -1,26 +1,48 @@
 import React, {useEffect, useState} from 'react';
 import {Clapperboard, Heart} from 'lucide-react';
+import {normalizePosterUrl} from './posterUrl.js';
+import {loadTitleMetadata} from './titleMetadata.js';
+import './poster.css';
 
-export default function Poster({item, priority}) {
-  const [poster, setPoster] = useState(item.poster);
+function PosterArtwork({title, type, year, poster, group, note, priority}) {
+  const [src, setSrc] = useState(poster);
+  const [state, setState] = useState('loading');
+  const [lookup, setLookup] = useState(!poster);
   useEffect(() => {
-    let cancelled = false;
-    setPoster(item.poster);
-    if (!item.poster && item.type !== 'Movies') {
-      const title = item.title === 'The Office (US)' ? 'The Office' : item.title;
-      fetch(`https://api.tvmaze.com/search/shows?q=${encodeURIComponent(title)}`)
-        .then(r => r.ok ? r.json() : []).then(results => {
-          const match = results.find(result => result.show.name.toLowerCase() === title.toLowerCase()) || results[0];
-          if (!cancelled && match?.show?.image?.original) setPoster(match.show.image.original);
-        }).catch(() => {});
-    }
-    return () => { cancelled = true; };
-  }, [item]);
-  return <div className="poster-wrap">
-    <div className="poster-fallback"><Clapperboard size={28}/><span>{item.title}</span></div>
-    {poster && <img src={poster} alt={`${item.title} poster`} loading={priority ? 'eager' : 'lazy'} onError={() => setPoster(null)}/>}
-    {item.group === 'Favorites' && <span className="poster-heart"><Heart size={13} fill="currentColor"/></span>}
-    {item.note?.startsWith('#') && <span className="rank">{item.note.split(' ')[0]}</span>}
-  </div>
+    if (!lookup) return;
+    const controller = new AbortController();
+    // Also recover an existing but broken image. Refresh bypasses stale cached
+    // artwork; a failed replacement goes to the placeholder, never a retry loop.
+    loadTitleMetadata({title,type,year}, controller.signal, {refresh:Boolean(poster)}).then(details => {
+      if (controller.signal.aborted) return;
+      const url = normalizePosterUrl(details.poster);
+      setSrc(url);
+      setState(url ? 'loading' : 'missing');
+    }).catch(() => { if (!controller.signal.aborted) setState('missing'); });
+    return () => controller.abort();
+  }, [lookup, title, type, year, poster]);
+  function imageFailed() {
+    setSrc('');
+    if (lookup) setState('missing');
+    else { setState('loading'); setLookup(true); }
+  }
+  return <div className="poster-wrap" data-poster-state={state}>
+    <div className="poster-fallback" role="img" aria-label={`${title}: ${state === 'loading' ? 'Loading poster' : 'Poster unavailable'}`} aria-hidden={state === 'ready'}>
+      <span className="poster-placeholder-kicker">THE WATCHLIST</span>
+      <Clapperboard size={30} aria-hidden="true"/>
+      <span className="poster-placeholder-title">{title}</span>
+      <small>{state === 'loading' ? 'Loading artwork…' : 'Poster unavailable'}</small>
+    </div>
+    {src && <img key={src} className="poster-image" src={src} alt={`${title} poster`} width="500" height="750" loading="eager" decoding="async" fetchPriority={priority ? 'high' : 'auto'} referrerPolicy="no-referrer" aria-hidden={state !== 'ready'} data-loaded={state === 'ready'} onLoad={()=>setState('ready')} onError={imageFailed}/>}
+    {group === 'Favorites' && <span className="poster-heart"><Heart size={13} fill="currentColor"/></span>}
+    {note?.startsWith('#') && <span className="rank">{note.split(' ')[0]}</span>}
+  </div>;
 }
 
+export default function Poster({item, priority = false}) {
+  const poster = normalizePosterUrl(item.poster);
+  // A new record/URL resets image state immediately. A new object from a public
+  // collection refresh does not restart the same lookup or flash old artwork.
+  const key = JSON.stringify([item.title, item.type, String(item.year || ''), poster]);
+  return <PosterArtwork key={key} title={item.title} type={item.type} year={item.year} poster={poster} group={item.group} note={item.note} priority={priority}/>;
+}

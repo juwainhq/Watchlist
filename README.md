@@ -27,6 +27,10 @@ In Admin, **Search by title** searches automatically after a short pause (at lea
 
 The **Your published titles** panel lists saved Supabase records and refreshes after publishing. Each card has a **Delete** button with a confirmation prompt. The card is removed only after Supabase confirms the deletion; existing admin-only RLS policies apply. The original bundled titles are stored in `src/seed.js`/`src/data.js`, not Supabase, and are unchanged by this panel.
 
+Collection posters use absolute `https://image.tmdb.org/t/p/w500/<poster_path>` URLs, including older saved paths and thumbnail URLs. Missing or broken artwork is resolved with the same exact-title/media/year TMDB lookup used by detail pages; unreliable bundled third-party hotlinks and the old TV-only fallback are no longer used. Lookups are shared, limited to four at a time, and cached as public metadata in session storage for up to 24 hours (the site also works with storage disabled). Failed image loads can refresh stale metadata once, without a retry loop. Working custom artwork is preserved.
+
+Grid images load eagerly with asynchronous decoding, explicit dimensions, and no referrer/CORS requirement. Every poster keeps a 2:3 frame and a local, styled placeholder while loading or when artwork is unavailable, so missing images do not leave broken-image icons or shift the grid.
+
 This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 ## Run locally

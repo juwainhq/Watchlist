@@ -1,4 +1,5 @@
 import {getSiteConfig} from './config.js';
+import {normalizePosterUrl} from './posterUrl.js';
 
 async function request(path, params, signal) {
   const config = await getSiteConfig();
@@ -19,9 +20,6 @@ async function request(path, params, signal) {
   catch (error) { if (error.name === 'AbortError') throw error; throw new Error('TMDB returned an unreadable response. Please try again.'); }
 }
 
-function posterUrl(path, size) {
-  return typeof path === 'string' && path.startsWith('/') && !path.startsWith('//') ? `https://image.tmdb.org/t/p/${size}${path}` : '';
-}
 const normalize = value => (value || '').normalize('NFKC').toLowerCase().replace(/[’‘]/g, "'").replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const isKoreanSeries = title => title.origin_country?.includes('KR') || title.original_language === 'ko';
 
@@ -44,7 +42,7 @@ export async function searchTitles(query, signal) {
     kind:x.media_type,
     title:x.title || x.name || x.original_title || x.original_name || '',
     year:(x.release_date || x.first_air_date || '').slice(0, 4),
-    poster:posterUrl(x.poster_path, 'w185'),
+    poster:normalizePosterUrl(x.poster_path),
     media:x.media_type === 'movie' ? 'Movie' : isKoreanSeries(x) ? 'K-drama' : 'TV series',
   }));
 }
@@ -61,7 +59,7 @@ export async function titleDetails(id, kind, signal) {
     year:(x.release_date || x.first_air_date || '').slice(0, 4),
     description:x.overview || '',
     genre:(x.genres || []).map(g => g.name).join(' · '),
-    poster:posterUrl(x.poster_path, 'w500') || posterUrl(fallback?.file_path, 'w500'),
+    poster:normalizePosterUrl(x.poster_path) || normalizePosterUrl(fallback?.file_path),
     rating:x.vote_count > 0 && Number.isFinite(x.vote_average) ? x.vote_average : '',
     type:kind === 'movie' ? 'Movies' : isKoreanSeries(x) ? 'K-Dramas' : 'TV Shows',
   };
@@ -72,7 +70,9 @@ export async function bundledDetails(item, signal) {
   const lookup = aliases[item.title] || item.title;
   const matches = await searchTitles(item.year ? `${lookup} (${item.year})` : lookup, signal);
   const kind = item.type === 'Movies' ? 'movie' : 'tv';
-  const match = matches.find(x => x.kind === kind && normalize(x.title) === normalize(lookup) && x.year === String(item.year));
+  const exact = matches.filter(x => x.kind === kind && normalize(x.title) === normalize(lookup));
+  // Without a year, only use a unique exact match; never guess a remake.
+  const match = item.year ? exact.find(x => x.year === String(item.year)) : exact.length === 1 ? exact[0] : null;
   if (!match) throw new Error('No matching TMDB details found.');
   return titleDetails(match.id, match.kind, signal);
 }
