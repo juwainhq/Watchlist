@@ -36,6 +36,10 @@ export default function Admin() {
   const [deletingId, setDeletingId] = useState(null);
   const [deleteError, setDeleteError] = useState('');
   const [deleteMessage, setDeleteMessage] = useState('');
+  const alive = useRef(true);
+  const signedIn = useRef(false);
+  signedIn.current = session?.status === 'signed-in';
+  useEffect(() => {alive.current = true; return () => {alive.current = false;};}, []);
 
   useEffect(() => observeAdmin(setSession), []);
   useEffect(() => { if (published) confirmationRef.current?.focus(); }, [published]);
@@ -118,6 +122,32 @@ export default function Admin() {
     } catch(e) { setError((e.code === '42501' || e.code === 'PGRST301') ? 'Publishing was denied. Check your admin access and Supabase policies.' : e.message); } finally { setPending(''); }
   }
 
+  function importFinished(result) {
+    if (!alive.current || !signedIn.current) return;
+    if (result?.items.length) setTitles(previous => {
+      const byId = new Map(previous.map(item=>[item.id,item]));
+      for (const item of result.items) byId.set(item.id,item);
+      return [...byId.values()];
+    });
+    // Only the database-only phase locks publishing/deleting/sign-out. Jikan
+    // enrichment is independent and can run while the admin uses the form.
+    setPending('');
+    setCollectionRevision(value=>value+1);
+  }
+  function mergeEnriched(records) {
+    if (!alive.current || !signedIn.current) return;
+    const detailsById = new Map(records.map(record=>[record.id,record]));
+    setTitles(previous => previous.map(item => {
+      const details = detailsById.get(item.id);
+      // Never re-add a deleted row or replace personal fields from an older
+      // background snapshot. This merge only makes saved metadata visible.
+      return details ? {...item,poster:details.poster,description:details.description,genre:details.genre,year:details.year,rating:details.rating,metadataState:details.metadataState} : item;
+    }));
+  }
+  function detailsFinished() {
+    if (alive.current && signedIn.current) setCollectionRevision(value=>value+1);
+  }
+
   return <div className="admin-page">
     <header className="admin-header"><a className="admin-brand" href={links.home}><span><Bookmark size={17} fill="currentColor"/></span> the watchlist<b>.</b></a><a className="back-link" href={links.home}><ArrowLeft size={15}/> Back to the collection</a></header>
     {!session ? <div className="admin-loading">Loading admin panel…</div> : session.status !== 'signed-in' ? <main className="login-shell"><div className="login-card"><div className="admin-kicker"><LockKeyhole size={15}/> PRIVATE SPACE</div><h1>Welcome back<span>.</span></h1><p>Sign in to curate your collection.</p>
@@ -126,7 +156,7 @@ export default function Admin() {
       {published && <div className="admin-alert success publish-confirmation" role="status" aria-live="polite" aria-atomic="true" tabIndex={-1} ref={confirmationRef}>
         <Check size={20} aria-hidden="true"/><div><strong>{publicationMessage(published)}</strong><div className="publish-confirmation-links"><a href={links.collection(published.type, published.group)}>View {published.type} → {published.group} ↗</a><a href={links.detail(published)}>View title ↗</a></div></div>
       </div>}
-      <MalImport disabled={busy || Boolean(deletingId)} titlesReady={!titlesLoading && !titlesError} titles={titles} onStart={()=>{setPending('mal');setPublished(null);setMessage('');}} onFinish={()=>{setPending('');setCollectionRevision(x=>x+1);}}/>
+      <MalImport disabled={busy || Boolean(deletingId)} titlesReady={!titlesLoading && !titlesError} titles={titles} onStart={()=>{setPending('mal');setPublished(null);setMessage('');}} onFinish={importFinished} onEnriched={mergeEnriched} onDetailsFinished={detailsFinished}/>
       <div className="admin-layout"><div className="admin-form-column">
         <section className="admin-panel lookup-panel"><div className="panel-label"><span>01</span><div><h2>Find your title</h2><p>Search movies, TV shows, K-dramas or anime to fill in the details.</p></div><Sparkles size={18}/></div>
           <div className="lookup-sources" role="group" aria-label="Metadata source"><button type="button" aria-pressed={lookupSource === 'tmdb'} disabled={busy} onClick={()=>{setLookupSource('tmdb');setQuery('');setResults([]);}}>Movies &amp; TV · TMDB</button><button type="button" aria-pressed={lookupSource === 'jikan'} disabled={busy} onClick={()=>{setLookupSource('jikan');setQuery('');setResults([]);}}>Anime · Jikan</button></div>

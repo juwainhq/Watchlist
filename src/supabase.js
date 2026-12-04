@@ -19,7 +19,7 @@ export function fromShow(row) {
   const anime = row.type === 'Anime';
   const rating = anime ? row.mal_rating : row.tmdb_rating;
   return {id:row.id,title:row.title,type:fromDbType[row.type],group:fromDbCategory[row.category],poster:normalizePosterUrl(row.poster_url),description:row.description || '',genre:row.genre || '',rating:rating == null ? null : Number(rating),year:row.release_year || '',note:row.note || '',
-    ...(anime ? {malId:row.mal_id == null ? null : Number(row.mal_id), malScore:row.mal_score == null ? null : Number(row.mal_score), watchStatus:row.watch_status || ''} : {}),
+    ...(anime ? {malId:row.mal_id == null ? null : Number(row.mal_id), malScore:row.mal_score == null ? null : Number(row.mal_score), watchStatus:row.watch_status || '', metadataState:row.mal_metadata_state || null} : {}),
   };
 }
 export function normalizeTitle(input) {
@@ -83,6 +83,50 @@ export async function upsertMalTitle(input) {
   const {client} = await getServices();
   return upsertAnimeShow(client, input);
 }
+// Phase one deliberately writes only XML/list fields. Omitted artwork, notes
+// and community ratings are never reset on a MAL-ID conflict.
+export async function upsertAnimeBatch(client, inputs) {
+  if (!Array.isArray(inputs) || !inputs.length || inputs.length > 100 || new Set(inputs.map(item=>Number(item?.malId))).size !== inputs.length) throw new Error('Import batches must contain 1–100 distinct MAL IDs.');
+  const values = inputs.map(input => {
+    if (input?.type !== 'Anime' || !validMalId(input.malId) || (input.metadataState != null && !['pending','ready','failed'].includes(input.metadataState))) throw new Error('An Anime title, MAL ID and metadata state are required.');
+    const row = normalizeTitle({...input,year:'',description:'',genre:'',poster:'',rating:null,note:''});
+    return {title:row.title,type:row.type,category:row.category,mal_id:row.mal_id,mal_score:row.mal_score,watch_status:row.watch_status,mal_metadata_state:input.metadataState || null};
+  });
+  const {data,error} = await client.from('shows').upsert(values, {onConflict:'mal_id',defaultToNull:false}).select('id,mal_id');
+  if (error) throw error;
+  const returned = new Map((data || []).map(row=>[row.mal_id,row.id]));
+  if (returned.size !== values.length || values.some(row=>!returned.get(row.mal_id))) throw new Error('Supabase did not confirm every title in this batch. Re-import safely to retry; saved MAL IDs will not be duplicated.');
+  return data;
+}
+export async function saveMalBatch(inputs) {
+  const {client} = await getServices();
+  return upsertAnimeBatch(client, inputs);
+}
+
+// Phase two is UPDATE-only and touches metadata columns, never title, category,
+// personal score, watch status or notes. A deleted title cannot be recreated.
+export async function updateAnimeMetadata(client, item, details) {
+  if (item?.type !== 'Anime' || typeof item.id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(item.id) || !validMalId(item.malId)) throw new Error('Invalid saved anime.');
+  let values = {mal_metadata_state:'failed'};
+  if (details) {
+    if (Number(details.malId) !== Number(item.malId)) throw new Error('Jikan returned a different MAL ID.');
+    const normalized = normalizeTitle({...item, ...details, title:item.title, type:'Anime', group:item.group, malScore:item.malScore, watchStatus:item.watchStatus, note:item.note || ''});
+    values = {mal_metadata_state:'ready'};
+    for (const [field,column] of Object.entries({poster:'poster_url',description:'description',genre:'genre',year:'release_year'})) {
+      if (!item[field] && normalized[column]) values[column] = normalized[column];
+    }
+    if ((item.rating == null || item.rating === '') && normalized.mal_rating != null) values.mal_rating = normalized.mal_rating;
+  }
+  const {data,error} = await client.from('shows').update(values).eq('id',item.id).eq('mal_id',Number(item.malId)).eq('type','Anime').select('*').maybeSingle();
+  if (error) throw error;
+  if (!data || data.id !== item.id || data.mal_id !== Number(item.malId)) throw new Error('This anime was not updated. It may have been deleted, or admin access may have changed.');
+  return fromShow(data);
+}
+export async function enrichMalTitle(item, details) {
+  const {client} = await getServices();
+  return updateAnimeMetadata(client,item,details);
+}
+
 export async function deleteShow(client, id) {
   if (typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new Error('Invalid title id.');
   // RLS can filter out a DELETE without returning an error. Require a deleted
@@ -97,20 +141,31 @@ export async function deleteTitle(id) {
   return deleteShow(client, id);
 }
 
-export function subscribeTitles(onData,onError) {
-  let active = true, sequence = 0;
+// Public collections poll only while managed artwork is pending, and only in
+// visible tabs. This lets saved posters appear without generating a second
+// hundreds-title Jikan queue in the public grid.
+export function observeShows(load,onData,onError,{pollForMetadata = false,pollInterval = 10000,schedule = setTimeout,cancel = clearTimeout,eventTarget = globalThis.window,isVisible = () => !globalThis.document?.hidden} = {}) {
+  let active = true, loading = false, timer, pending = false;
+  function arm() {
+    if (timer != null) cancel(timer);
+    if (active && pollForMetadata && pending) timer = schedule(() => { timer = null; if (isVisible()) refresh(); else arm(); },pollInterval);
+  }
   async function refresh() {
-    const current = ++sequence;
+    if (!active || loading) return;
+    if (timer != null) { cancel(timer); timer = null; }
+    loading = true;
     try {
-      const {client} = await getServices();
-      const data = await listShows(client);
-      if (active && current === sequence) onData(data);
-    } catch(error) {if (active && current === sequence) onError(error);}
+      const items = await load();
+      if (active) { pending = items.some(item=>item.type === 'Anime' && item.metadataState === 'pending'); onData(items); }
+    } catch (error) { if (active) onError(error); }
+    finally { loading = false; arm(); }
   }
   refresh();
-  const onFocus = () => refresh();
-  if (typeof window !== 'undefined') window.addEventListener('focus',onFocus);
-  return () => {active = false; sequence++; if (typeof window !== 'undefined') window.removeEventListener('focus',onFocus);};
+  eventTarget?.addEventListener('focus',refresh);
+  return () => { active = false; if (timer != null) cancel(timer); eventTarget?.removeEventListener('focus',refresh); };
+}
+export function subscribeTitles(onData,onError,options) {
+  return observeShows(async () => { const {client} = await getServices(); return listShows(client); },onData,onError,options);
 }
 export async function getTitle(id) {
   if (typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return null;

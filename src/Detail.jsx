@@ -35,9 +35,18 @@ export default function Detail() {
       .catch(() => {if (active) setEntryState('error');});
     return () => {active = false;};
   }, [id,retry]);
-  const metadataItem = initial || (item?.type === 'Anime' ? item : null);
   useEffect(() => {
-    if (!metadataItem) return;
+    if (!id || item?.metadataState !== 'pending') return;
+    let active = true;
+    const timer = setInterval(() => {
+      if (document.hidden) return;
+      getTitle(id).then(entry => {if (active) {setItem(entry);setEntryState(entry ? 'ready' : 'missing');}}).catch(()=>{});
+    },10000);
+    return () => {active = false;clearInterval(timer);};
+  },[id,item?.metadataState]);
+  const metadataItem = initial || (item?.type === 'Anime' && (!item.metadataState || retry > 0) ? item : null);
+  useEffect(() => {
+    if (!metadataItem) { setMetadata(null); setMetadataState(item?.metadataState === 'pending' ? 'pending' : item?.metadataState === 'failed' ? 'error' : 'idle'); return; }
     setMetadata(null);
     const controller = new AbortController();
     setMetadataState('loading');
@@ -45,13 +54,13 @@ export default function Detail() {
       if (!controller.signal.aborted) {setMetadata(result); setMetadataState('ready');}
     }).catch(error => {if (error.name !== 'AbortError' && !controller.signal.aborted) setMetadataState('error');});
     return () => controller.abort();
-  }, [metadataItem,retry]);
+  }, [metadataItem,item?.metadataState,retry]);
   const detail = useMemo(() => item && ({...item, ...(metadata ? {description:metadata.description || item.description, genre:metadata.genre || item.genre, poster:metadata.poster || item.poster, rating:metadata.rating, year:item.year || metadata.year, ...(metadata.type === 'Anime' ? {malId:metadata.malId} : {})} : {})}), [item,metadata]);
   const personalRating = detail?.malScore ?? detail?.note?.match(/\b(10(?:\.0+)?|[0-9](?:\.\d+)?)\s*\/\s*10\b/)?.[1];
   const back = links.collection(detail?.type);
   const sourceName = detail?.type === 'Anime' ? 'Jikan' : 'TMDB';
   const hasRating = detail?.rating != null && detail.rating !== '';
-  const ratingLoading = metadataState === 'loading' && !hasRating;
+  const ratingLoading = ['loading','pending'].includes(metadataState) && !hasRating;
   const descriptionLoading = metadataState === 'loading' && !detail?.description;
   return <div className="detail-page">
     <header className="detail-header"><a className="detail-brand" href={links.home}><span><Bookmark size={17} fill="currentColor"/></span><div>the watchlist<b>.</b><small>A PERSONAL COLLECTION</small></div></a><div className="detail-header-right"><span>CURATED WITH CARE</span><i>✳</i></div></header>
@@ -63,7 +72,7 @@ export default function Detail() {
           <div className="detail-content"><div className="detail-eyebrow"><span/> THE STORY <i>/</i> {detail.type.toUpperCase()}</div><h1>{detail.title}<span>.</span></h1><div className="detail-subline">{detail.year && <span>{detail.year}</span>}{detail.year && detail.genre && <i/>}<span>{detail.genre || 'Genre unavailable'}</span></div>
             <div className="detail-divider"/><div className="detail-ratings"><div className="rating-block"><div className="rating-label"><Star size={13}/> {ratingSource(detail)} RATING</div><div className="rating-value">{hasRating ? Number(detail.rating).toFixed(1) : '—'} <small>/ 10</small></div><p>{ratingLoading ? 'Finding the rating…' : hasRating ? `${ratingSource(detail)} community score` : 'Rating unavailable'}</p></div><div className="rating-block personal-block"><div className="rating-label"><Heart size={13}/> MY TAKE</div><div className="personal-category"><span>{categoryIcon[detail.group]}</span>{labels[detail.group] || detail.group}</div><p>{personalRating ? `Personal ${detail.type === 'Anime' ? 'MAL score' : 'rating'}: ${personalRating}/10` : categoryCopy[detail.group]}</p></div></div>
             {detail.type === 'Anime' && <div className="detail-anime-status">{detail.watchStatus && <span className="watch-status">My watch status: {detail.watchStatus}</span>}{validMalId(detail.malId) && <a href={`https://myanimelist.net/anime/${detail.malId}`} target="_blank" rel="noreferrer">View on MyAnimeList ↗</a>}<small>Anime metadata via Jikan · MyAnimeList</small></div>}
-            <div className="detail-divider"/><section className="detail-about"><div className="detail-section-label"><span/> THE SYNOPSIS</div><h2>A little about the story<span>.</span></h2><p>{descriptionLoading ? 'Finding the details…' : detail.description || 'A description isn’t available for this title yet.'}</p>{metadataState === 'error' && <div className="metadata-unavailable" role="status">{sourceName} details are temporarily unavailable. Saved details are shown where available. <button onClick={()=>setRetry(x=>x+1)}>Try again</button></div>}</section>
+            <div className="detail-divider"/><section className="detail-about"><div className="detail-section-label"><span/> THE SYNOPSIS</div><h2>A little about the story<span>.</span></h2><p>{metadataState === 'pending' && !detail.description ? 'Details are loading in the background. Your watchlist entry is already saved.' : descriptionLoading ? 'Finding the details…' : detail.description || 'A description isn’t available for this title yet.'}</p>{metadataState === 'error' && <div className="metadata-unavailable" role="status">{sourceName} details are temporarily unavailable. Saved details are shown where available. <button onClick={()=>setRetry(x=>x+1)}>Try again</button></div>}</section>
             {detail.note && <section className="personal-note"><span className="note-star">✳</span><div><div>MY PERSONAL NOTE</div><p>{detail.note}</p></div></section>}
             <a className="explore-link" href={back}>Explore the collection <ArrowUpRight size={15}/></a>
           </div></div>
