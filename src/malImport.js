@@ -1,9 +1,10 @@
 import {XMLParser, XMLValidator} from 'fast-xml-parser';
-import {groupForMalScore, normalizeWatchStatus, validMalId} from './anime.js';
+import {groupForMalEntry, groupForMalScore, normalizeWatchStatus, validMalId} from './anime.js';
 import {animeDetails} from './jikan.js';
 import {upsertMalTitle} from './supabase.js';
 
 export const MAX_MAL_FILE_SIZE = 10 * 1024 * 1024;
+export const DEFAULT_MAL_IMPORT_SCOPE = 'started';
 const MAX_ENTRIES = 10000;
 
 // Parse locally. In particular, never resolve DTDs/custom entities or copy XML
@@ -38,16 +39,17 @@ export function parseMalXml(xml) {
   return {username:typeof root.myinfo?.user_name === 'string' ? root.myinfo.user_name.slice(0, 100) : '', entries:[...entries.values()], total:rows.length, invalid, duplicates};
 }
 
-export function planMalImport(parsed, scope = 'completed') {
+export function planMalImport(parsed, scope = DEFAULT_MAL_IMPORT_SCOPE) {
   if (!['completed','started'].includes(scope)) throw new Error('Choose a valid MAL import scope.');
-  const skipped = {status:0, unscored:0, invalid:parsed.invalid, duplicates:parsed.duplicates};
+  const skipped = {status:0, invalid:parsed.invalid, duplicates:parsed.duplicates};
   const entries = [];
   for (const entry of parsed.entries) {
     if (entry.watchStatus === 'Plan to Watch' || (scope === 'completed' && entry.watchStatus !== 'Completed')) { skipped.status++; continue; }
-    if (!groupForMalScore(entry.malScore)) { skipped.unscored++; continue; }
-    entries.push({...entry, group:groupForMalScore(entry.malScore)});
+    const group = groupForMalEntry(entry);
+    if (!group) { skipped.invalid++; continue; }
+    entries.push({...entry, group});
   }
-  return {entries, skipped, groups:Object.fromEntries(['Favorites','Liked','Decent','Disliked'].map(group => [group, entries.filter(entry => entry.group === group).length]))};
+  return {entries, skipped, unscored:entries.filter(entry => !groupForMalScore(entry.malScore)).length, groups:Object.fromEntries(['Favorites','Liked','Decent','Disliked'].map(group => [group, entries.filter(entry => entry.group === group).length]))};
 }
 
 const importFields = ['title','year','description','genre','poster','rating','group','malScore','watchStatus'];
@@ -57,7 +59,7 @@ const sameImport = (previous, next) => previous && importFields.every(key => Str
 // unique MAL ID + upsert is the final duplicate guard, even across browser tabs.
 // Writes in flight are allowed to finish so the result never claims rollback.
 export async function importMalEntries(entries, {existing = [], signal, onProgress = () => {}, lookup = animeDetails, save = upsertMalTitle} = {}) {
-  if (!Array.isArray(entries) || entries.length > MAX_ENTRIES || entries.some(entry => !validMalId(entry.malId) || !entry.title?.trim() || !groupForMalScore(entry.malScore) || !normalizeWatchStatus(entry.watchStatus) || entry.watchStatus === 'Plan to Watch')) throw new Error('The import contains invalid entries. Choose the MAL export again.');
+  if (!Array.isArray(entries) || entries.length > MAX_ENTRIES || entries.some(entry => !validMalId(entry.malId) || !entry.title?.trim() || !groupForMalEntry(entry))) throw new Error('The import contains invalid entries. Choose the MAL export again.');
   const known = new Map(existing.filter(item => item.type === 'Anime' && validMalId(item.malId)).map(item => [Number(item.malId), item]));
   const result = {added:0, updated:0, unchanged:0, failed:[], remaining:entries.length, cancelled:false};
   let completed = 0;
@@ -72,8 +74,8 @@ export async function importMalEntries(entries, {existing = [], signal, onProgre
       const metadata = previous?.poster ? previous : await lookup(entry.malId, signal);
       signal?.throwIfAborted();
       const next = {
-        title:entry.title, type:'Anime', group:groupForMalScore(entry.malScore), malId:entry.malId,
-        malScore:entry.malScore, watchStatus:entry.watchStatus,
+        title:entry.title, type:'Anime', group:groupForMalEntry(entry), malId:entry.malId,
+        malScore:groupForMalScore(entry.malScore) ? Number(entry.malScore) : null, watchStatus:normalizeWatchStatus(entry.watchStatus),
         year:metadata.year || '', genre:metadata.genre || '', description:metadata.description || '', poster:metadata.poster || '', rating:metadata.rating ?? '', note:'',
       };
       if (sameImport(previous, next)) result.unchanged++;

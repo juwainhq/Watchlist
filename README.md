@@ -46,7 +46,7 @@ The originally requested Jikan `/users/{username}/animelist` route is [officiall
 1. Sign in to Admin and select **Sync from MAL**.
 2. Follow the link to [MAL's export page](https://myanimelist.net/panel.php?go=export) and download your **anime** list. Unzip/decompress the download first.
 3. Select the `.xml` file (up to **10 MB / 10,000 entries**). A preview shows the export username, eligible counts by category, and skipped-entry reasons. No database changes happen until you press **Import … anime**.
-4. The default scope is **Completed only**. Optionally include **Watching, On Hold and Dropped** as well. **Plan to Watch** is always excluded. **0/blank** is an unscored MAL entry, not a dislike, so unscored entries are skipped; you can still publish them manually with your own My Take.
+4. The default scope is **All watched: Completed, Watching, On Hold and Dropped**, including every unscored entry in those statuses. You can optionally restrict the import to **Completed only**. **Plan to Watch** is always excluded because it is unwatched. A personal MAL score of **0, blank or missing** is unscored; it never causes an entry to be skipped.
 5. Import. The app resolves new artwork/details by exact MAL ID, then saves titles, personal scores, personal watch statuses and mapped categories. Progress and a stop control stay visible. Once saved, entries are public under **Anime**.
 
 | Personal MAL score | My Take / public section |
@@ -56,7 +56,18 @@ The originally requested Jikan `/users/{username}/animelist` route is [officiall
 | 5–6 | Decent |
 | 1–4 | Disliked |
 
-Re-import a fresh export to update scores, statuses and My Take. A database unique MAL ID and upsert prevent duplicates, including when the anime was first added through Jikan search. Unchanged entries are not rewritten. Existing artwork, other metadata and hand-written notes are kept when updating an already-enriched title. Re-importing **does replace a matching anime's custom My Take with its current score mapping**. Nothing is deleted: out-of-scope, unscored or missing-from-export titles remain as they were. A manually entered anime without a MAL ID cannot be matched safely; add it via Jikan/ID to avoid title-only duplicates. Publishing an already-saved MAL ID manually shows an error rather than duplicating it.
+When there is no personal score (0, blank or missing), the category comes from the personal watch status:
+
+| Unscored watch status | My Take / public section |
+| --- | --- |
+| Completed | Liked |
+| Watching | Liked |
+| On Hold | Decent |
+| Dropped | Disliked |
+
+A valid 1–10 personal score always takes precedence over these status defaults. Unscored titles are stored with a **null personal score**, not a fabricated numeric rating; MAL community ratings remain separate. The preview reports unscored titles as **included**, not skipped. No database schema change is needed because personal MAL scores are already nullable.
+
+Re-import a fresh export to update scores, statuses and My Take. If an earlier import skipped unscored titles, re-import the same XML to add them; already-imported MAL IDs will not be duplicated. A database unique MAL ID and upsert prevent duplicates, including when the anime was first added through Jikan search. Unchanged entries are not rewritten. Existing artwork, other metadata and hand-written notes are kept when updating an already-enriched title. Re-importing **does replace a matching anime's custom My Take with its current score mapping, or the watch-status default when unscored**. Nothing is deleted: out-of-scope or missing-from-export titles remain as they were. A manually entered anime without a MAL ID cannot be matched safely; add it via Jikan/ID to avoid title-only duplicates. Publishing an already-saved MAL ID manually shows an error rather than duplicating it.
 
 The XML is parsed locally with size/entry limits, structural validation and DTD/custom-entity rejection. The source XML, account identifiers, comments, tags and dates are not uploaded. Only the selected watchlist fields are written to Supabase; the export username is used only in the local preview. Public cards/details distinguish **MAL community rating**, **My MAL score**, **My Take** and **watch status**. Poster recovery/detail lookups retain the MAL ID instead of guessing a same-title anime or calling TMDB.
 
