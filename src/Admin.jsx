@@ -2,7 +2,7 @@ import React, {useEffect, useState} from 'react';
 import {ArrowLeft, Bookmark, Check, Clapperboard, ExternalLink, Film, LoaderCircle, LockKeyhole, LogOut, Search, Sparkles} from 'lucide-react';
 import {sections} from './data';
 import {links} from './links';
-import {observeAdmin, login as firebaseLogin, logout as firebaseLogout, publishTitle} from './firebase';
+import {observeAdmin, login as supabaseLogin, logout as supabaseLogout, publishTitle} from './supabase';
 import {searchTitles, titleDetails} from './tmdb';
 
 const empty = {title:'', type:'TV Shows', group:'Favorites', year:'', genre:'', description:'', poster:'', rating:'', note:''};
@@ -39,11 +39,11 @@ export default function Admin() {
   const change = (key, value) => setForm(previous => ({...previous,[key]:value}));
   async function login(e) {
     e.preventDefault(); setBusy(true); setError('');
-    try { await firebaseLogin(email.trim(),password); setPassword(''); }
+    try { await supabaseLogin(email.trim(),password); setPassword(''); }
     catch { setError('Sign-in failed. Check your email and password, or try again later.'); } finally { setBusy(false); }
   }
   async function logout() {
-    try { await firebaseLogout(); setForm(empty); setQuery(''); setMessage(''); setError(''); }
+    try { await supabaseLogout(); setForm(empty); setQuery(''); setMessage(''); setError(''); }
     catch { setError('Could not sign out. Please try again.'); }
   }
   async function selectResult(result) {
@@ -56,12 +56,12 @@ export default function Admin() {
     try {
       const published = await publishTitle(form);
       setForm(empty); setQuery(''); setPublishedId(published.id); setMessage('Published to the public collection.');
-    } catch(e) { setError(e.code === 'permission-denied' ? 'Publishing was denied. Check your admin access and Firestore rules.' : e.message); } finally { setBusy(false); }
+    } catch(e) { setError((e.code === '42501' || e.code === 'PGRST301') ? 'Publishing was denied. Check your admin access and Supabase policies.' : e.message); } finally { setBusy(false); }
   }
   return <div className="admin-page">
     <header className="admin-header"><a className="admin-brand" href={links.home}><span><Bookmark size={17} fill="currentColor"/></span> the watchlist<b>.</b></a><a className="back-link" href={links.home}><ArrowLeft size={15}/> Back to the collection</a></header>
     {!session ? <div className="admin-loading">Loading admin panel…</div> : session.status !== 'signed-in' ? <main className="login-shell"><div className="login-card"><div className="admin-kicker"><LockKeyhole size={15}/> PRIVATE SPACE</div><h1>Welcome back<span>.</span></h1><p>Sign in to curate your collection.</p>
-      {session.status === 'setup' || session.status === 'error' ? <div className="admin-alert error" role="alert">{session.message}</div> : session.status === 'unauthorized' ? <><div className="admin-alert error" role="alert">This account is not authorized to publish. Add its Firebase Authentication UID to the Firestore admins collection.</div><button className="admin-primary" onClick={logout}>Sign out</button></> : <form onSubmit={login}><label>Email<input type="email" autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)} required/></label><label>Password<input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required/></label>{error && <div className="admin-alert error" role="alert">{error}</div>}<button className="admin-primary" disabled={busy}>{busy?'Signing in…':'Sign in'} <span>→</span></button></form>}</div></main> : <main className="admin-main">
+      {session.status === 'setup' || session.status === 'error' ? <div className="admin-alert error" role="alert">{session.message}</div> : session.status === 'unauthorized' ? <><div className="admin-alert error" role="alert">This account is not authorized to publish. Add its Supabase Auth user ID to the watchlist_admins table.</div><button className="admin-primary" onClick={logout}>Sign out</button></> : <form onSubmit={login}><label>Email<input type="email" autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)} required/></label><label>Password<input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required/></label>{error && <div className="admin-alert error" role="alert">{error}</div>}<button className="admin-primary" disabled={busy}>{busy?'Signing in…':'Sign in'} <span>→</span></button></form>}</div></main> : <main className="admin-main">
       <div className="admin-heading"><div><div className="admin-kicker"><span/> THE CURATOR'S DESK</div><h1>Add a story<span>.</span></h1><p>Find a title, make it yours, and add it to the collection.</p></div><button className="signout" onClick={logout}><LogOut size={15}/> Sign out</button></div>
       <div className="admin-layout"><div className="admin-form-column">
         <section className="admin-panel lookup-panel"><div className="panel-label"><span>01</span><div><h2>Find your title</h2><p>Search TMDB to fill in the details automatically.</p></div><Sparkles size={18}/></div>

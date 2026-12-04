@@ -1,9 +1,5 @@
 {
-  "firebase": {
-    "apiKey": "",
-    "authDomain": "",
-    "projectId": "",
-    "appId": ""
-  },
+  "supabaseUrl": "https://pqzjbvtkubgvaytofjop.supabase.co",
+  "supabaseAnonKey": "sb_publishable_G3GxhiMtpaAPBKfdXb55pQ_204QXN2B",
   "tmdbApiKey": ""
 }

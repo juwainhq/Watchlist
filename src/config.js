@@ -17,7 +17,7 @@ export function getSiteConfig() {
   if (!configPromise) configPromise = loadSiteConfig(import.meta.env?.BASE_URL || '/').catch(error => { configPromise = undefined; throw error; });
   return configPromise;
 }
-export function hasFirebaseConfig(config) {
-  const fb = config?.firebase;
-  return Boolean(fb && ['apiKey', 'authDomain', 'projectId', 'appId'].every(key => typeof fb[key] === 'string' && fb[key].trim()));
+export function hasSupabaseConfig(config) {
+  if (typeof config?.supabaseUrl !== 'string' || typeof config?.supabaseAnonKey !== 'string' || !config.supabaseAnonKey.trim()) return false;
+  try { return new URL(config.supabaseUrl).protocol === 'https:'; } catch { return false; }
 }

@@ -11,8 +11,8 @@
     "refresh:pages-fallback": "node scripts/refresh-pages-fallback.mjs"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.120.0",
     "@vitejs/plugin-react": "latest",
-    "firebase": "^13.4.0",
     "lucide-react": "latest",
     "react": "latest",
     "react-dom": "latest",

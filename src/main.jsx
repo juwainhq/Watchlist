@@ -8,7 +8,7 @@ import Admin from './Admin';
 import Poster from './Poster';
 import Detail from './Detail';
 import {links, staticPages} from './links';
-import {subscribeTitles} from './firebase';
+import {subscribeTitles} from './supabase';
 import './detail.css';
 import './polish.css';
 
