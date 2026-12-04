@@ -22,3 +22,16 @@ test('Node server links preserve the original paths', () => {
   assert.equal(links.detail({id:42}), '/title?id=42');
   assert.equal(links.collection('Movies'), '/?tab=Movies#collection');
 });
+
+test('publish confirmations link to the exact public content type and section', () => {
+  for (const staticPages of [false,true]) {
+    const links = makeLinks(staticPages, '/watchlist/');
+    for (const type of ['TV Shows','K-Dramas','Movies']) for (const group of ['Favorites','Liked','Decent','Disliked']) {
+      const target = new URL(links.collection(type, group), 'https://example.com');
+      assert.equal(target.pathname, staticPages ? '/watchlist/' : '/');
+      assert.equal(target.searchParams.get('tab'), type);
+      assert.equal(target.hash, `#section-${group.toLowerCase()}`);
+      assert.equal(target.searchParams.get('page'), null, 'the link must open the public collection, not admin');
+    }
+  }
+});

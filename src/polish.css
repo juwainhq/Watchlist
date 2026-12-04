@@ -176,3 +176,27 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .card:hover, .card:focus-within, .card:hover .poster-wrap img,
   .surprise:hover, .admin-primary:not(:disabled):hover, .again:hover, .explore-link:hover { transform: none; }
 }
+
+/* Keep the public destination obvious beneath every content-type tab. */
+.group { scroll-margin-top: 28px; }
+.group-heading {
+  padding-bottom: 16px;
+  border-bottom: 1px solid rgba(208, 225, 176, .14);
+}
+.group-context {
+  margin-bottom: 7px;
+  color: #b6c98d;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+}
+.group-context span { color: #929f81; }
+.group-heading h3 {
+  color: #edf1e3;
+  font-size: 24px;
+  line-height: 1.2;
+  margin-bottom: 6px;
+}
+.group-heading p { color: #a4ad98; font-size: 11px; }
+.card-title-link { overflow-wrap: anywhere; }
