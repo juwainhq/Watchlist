@@ -33,7 +33,6 @@ jobs:
         run: npm test
       - name: Build static site
         env:
-          VITE_STATIC_PAGES: 'true'
           PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path }}
         run: npm run build -- --base "${PAGES_BASE_PATH}/"
       - name: Upload built site
