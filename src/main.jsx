@@ -12,6 +12,10 @@ import {links, staticPages} from './links';
 import {subscribeTitles, subscribeBundledCategories} from './supabase';
 import {mergeCollection} from './collection.js';
 import {useMobileMenu} from './useMobileMenu.js';
+import {useCardReranking} from './useCardReranking.js';
+import {CardRankingFeedback} from './CardRanking.jsx';
+import GenreFilter from './GenreFilter.jsx';
+import {collectGenres,filterGenreGroups} from './genres.js';
 import './detail.css';
 import './polish.css';
 import './anime.css';
@@ -29,16 +33,20 @@ function App(){
  const [tab,setTab]=useState(() => { const requested = new URLSearchParams(location.search).get('tab'); return tabs.includes(requested) ? requested : 'TV Shows'; });
  const [filter,setFilter]=useState('All');
  const [query,setQuery]=useState('');
+ const [selectedGenres,setSelectedGenres]=useState([]);
  const [picked,setPicked]=useState(null);
  const [added,setAdded]=useState([]);
  const [categoryOverrides,setCategoryOverrides]=useState([]);
  const [categoryError,setCategoryError]=useState('');
  const [loadError,setLoadError]=useState('');
  const [collectionReady,setCollectionReady]=useState(false);
+ const [titlesReady,setTitlesReady]=useState(false),[bundledReady,setBundledReady]=useState(false);
+ const [rankedSection,setRankedSection]=useState(null);
+ const ranking=useCardReranking({titlesReady,bundledReady});
  const {isMobile,isOpen,buttonRef,sidebarRef,openMenu,closeMenu}=useMobileMenu();
  const tabListRef=useRef(null);
- useEffect(() => subscribeTitles(items => {setAdded(items); setLoadError(''); setCollectionReady(true);}, error => {setLoadError(error.message || 'Unable to load saved titles.'); setCollectionReady(true);}, {pollForMetadata:true}), []);
- useEffect(() => subscribeBundledCategories(items=>{setCategoryOverrides(items);setCategoryError('');},()=>setCategoryError('Saved categories are unavailable. Showing original rankings for bundled titles.')), []);
+ useEffect(() => subscribeTitles((items,info) => {setAdded(items); setLoadError(''); setCollectionReady(true); if(!info?.cached&&!info?.change)setTitlesReady(true);}, error => {setTitlesReady(false);setLoadError(error.message || 'Unable to load saved titles.'); setCollectionReady(true);}, {pollForMetadata:true}), []);
+ useEffect(() => subscribeBundledCategories((items,info)=>{setCategoryOverrides(items);setCategoryError('');if(!info?.cached&&!info?.change)setBundledReady(true);},()=>{setBundledReady(false);setCategoryError('Saved categories are unavailable. Showing original rankings for bundled titles.');}), []);
  // Honor section links after saved titles load, so earlier groups cannot shift
  // the destination below the viewport. Later focus refreshes should not jump.
  useEffect(() => {
@@ -48,7 +56,11 @@ function App(){
  }, [collectionReady]);
  const fullCollection = useMemo(() => mergeCollection(added,categoryOverrides),[added,categoryOverrides]);
  const count = (type) => Object.values(fullCollection[type]).flat().length;
- const groups = useMemo(() => Object.fromEntries(sections.map(section => [section,fullCollection[tab][section].filter(item => item.title.toLowerCase().includes(query.toLowerCase().trim()))])),[tab,query,fullCollection]);
+ const genres = useMemo(()=>collectGenres(Object.values(fullCollection[tab]).flat()),[fullCollection,tab]);
+ const activeGenres = useMemo(()=>selectedGenres.filter(key=>genres.some(genre=>genre.key===key)),[selectedGenres,genres]);
+ // A deleted/updated genre must not leave an invisible active filter behind.
+ useEffect(()=>{setSelectedGenres(previous=>previous.length===activeGenres.length?previous:activeGenres);},[activeGenres]);
+ const groups = useMemo(()=>filterGenreGroups(fullCollection[tab],{query,genres:activeGenres}),[tab,query,fullCollection,activeGenres]);
  const visible = sections.filter(s => (filter === 'All' || filter === s) && groups[s].length);
  const tabCounts = tabs.map(t=>count(t)).join(',');
  // Reveal only the horizontal portion of the selected mobile tab. Using
@@ -66,7 +78,16 @@ function App(){
    reveal();window.addEventListener('resize',reveal);
    return ()=>window.removeEventListener('resize',reveal);
  },[isMobile,tab,tabCounts]);
- const changeTab = (t) => {setTab(t); setFilter('All'); setQuery(''); closeMenu(); window.scrollTo({top:0,behavior:'smooth'});};
+ useEffect(()=>{
+   if(!rankedSection)return;
+   const section=document.getElementById(sectionAnchor(rankedSection.group));
+   section?.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+   const heading=section?.querySelector('h3');
+   if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true});}
+   setRankedSection(null);
+ },[rankedSection]);
+ const showRankedSection=(item,group)=>{setTab(item.type);setFilter(group);setQuery('');setSelectedGenres([]);closeMenu();setRankedSection({group});};
+ const changeTab = (t) => {setTab(t); setFilter('All'); setQuery(''); setSelectedGenres([]); closeMenu(); window.scrollTo({top:0,behavior:'smooth'});};
  const random = () => { const choices=Object.values(fullCollection[tab]).flat().filter(x=>x.group !== 'Disliked'); setPicked(choices[Math.floor(Math.random()*choices.length)]); };
  return <div className="app-shell">
   {isOpen && <div className="mobile-menu-backdrop" style={{display:'block',position:'fixed',inset:0,zIndex:1000}} aria-hidden="true" onClick={closeMenu}/>}
@@ -93,12 +114,14 @@ function App(){
     <section className="library" id="collection"><div className="library-heading"><div><div className="eyebrow small"><span className="eyebrow-line"/> THE LIBRARY</div><h2>The collection<span>.</span></h2><p>All the stories, sorted by how they made me feel.</p></div><button className="surprise" onClick={random} disabled={!Object.values(fullCollection[tab]).flat().some(item=>item.group !== 'Disliked')}><Shuffle size={15}/> Surprise me <ArrowUpRight size={14}/></button></div>
      <div className="tabs-row"><div className="tabs" ref={tabListRef} role="tablist" aria-label="Collection category">{tabs.map(t=><button role="tab" aria-selected={tab===t} className={tab===t?'selected':''} onClick={()=>changeTab(t)} key={t}>{t}<span>{count(t)}</span></button>)}</div><div className="collection-total"><span className="status-dot"/> {count(tab)} TITLES IN THIS COLLECTION</div></div>
      {loadError && <div className="collection-warning" role="status">{added.length ? 'Connection unavailable. Showing cached saved titles.' : 'Saved titles are unavailable. Showing the original collection.'} {loadError}</div>}{categoryError && <div className="collection-warning" role="status">{categoryError}</div>}<div className="toolbar"><div className="filter-pills"><button className={filter==='All'?'on':''} onClick={()=>setFilter('All')}>All titles <span>{count(tab)}</span></button>{sections.map(s=><button key={s} className={filter===s?'on':''} onClick={()=>setFilter(s)}>{s}</button>)}</div><label className="search"><Search size={16}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search titles..." aria-label="Search titles"/>{query && <button onClick={()=>setQuery('')} aria-label="Clear search"><X size={14}/></button>}</label></div>
-     {visible.length ? <CollectionGroups key={JSON.stringify([tab,filter,query.trim().toLowerCase()])} type={tab} groups={groups} visible={visible}/> : <div className="empty"><Search size={25}/><h3>{tab === 'Anime' && !count(tab) ? 'Your anime collection starts here' : 'No titles found'}</h3>{tab === 'Anime' && !count(tab) ? <><p>Add an anime with Jikan search or import a MAL XML export in Admin.</p><a className="empty-link" href={links.admin}>Add anime in Admin ↗</a></> : <><p>Try another search or explore a different category.</p><button onClick={()=>{setQuery('');setFilter('All')}}>Clear filters</button></>}</div>}
+     <GenreFilter key={tab} genres={genres} selected={activeGenres} onChange={setSelectedGenres} count={visible.reduce((total,section)=>total+groups[section].length,0)}/>
+     {visible.length ? <CollectionGroups key={JSON.stringify([tab,filter,query.trim().toLowerCase(),activeGenres])} type={tab} groups={groups} visible={visible} ranking={ranking}/> : <div id="collection-results" className="empty"><Search size={25}/><h3>{tab === 'Anime' && !count(tab) ? 'Your anime collection starts here' : 'No titles found'}</h3>{tab === 'Anime' && !count(tab) ? <><p>Add an anime with Jikan search or import a MAL XML export in Admin.</p><a className="empty-link" href={links.admin}>Add anime in Admin ↗</a></> : <><p>Try another search or explore a different category.</p><button onClick={()=>{setQuery('');setFilter('All');setSelectedGenres([])}}>Clear filters</button></>}</div>}
     </section>
     <footer><div><Bookmark size={15} fill="currentColor"/> the watchlist<span>.</span></div><p>Made with love for the stories that stay with us.</p><span>THE END... FOR NOW ✳</span></footer>
    </div>
   </main>
   {picked && <div className="modal-backdrop" onClick={()=>setPicked(null)}><div className="modal" role="dialog" aria-modal="true" aria-labelledby="pick-title" onClick={e=>e.stopPropagation()}><button className="close" onClick={()=>setPicked(null)} aria-label="Close"><X size={18}/></button><div className="modal-poster"><Poster item={picked} priority/></div><div className="modal-content"><div className="eyebrow"><Sparkles size={14}/> A LITTLE SOMETHING FOR YOU</div><h2 id="pick-title">{picked.description ? 'The story' : "Tonight's pick"}<span>.</span></h2><h3>{picked.title}</h3><p>{picked.year} · {picked.genre}</p>{picked.rating != null && picked.rating !== '' && <p className="modal-rating">★ {Number(picked.rating).toFixed(1)} / 10 <span>{ratingSource(picked)}</span></p>}{picked.type === 'Anime' && <div className="anime-meta">{picked.malScore && <span>My MAL score: <strong>{picked.malScore}/10</strong></span>}{picked.watchStatus && <span className="watch-status">{picked.watchStatus}</span>}</div>}{picked.description && <p className="modal-description">{picked.description}</p>}<div className="pick-tag"><Heart size={14}/> {picked.group}</div>{picked.note && <p className="pick-note">{picked.note}</p>}<a className="pick-details" href={links.detail(picked)}>View title details ↗</a><button className="again" onClick={random}><Shuffle size={15}/> Pick another</button></div></div></div>}
+  <CardRankingFeedback ranking={ranking} onView={showRankedSection} hidden={isOpen || Boolean(picked)}/>
  </div>
 }
 

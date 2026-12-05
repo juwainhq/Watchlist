@@ -29,3 +29,21 @@
   .collection-panel .published-filter-buttons button,
   .collection-panel .published-reset { min-height: 44px; }
 }
+
+.collection-panel .recently-added { margin-bottom: 24px; padding: 18px; border: 1px solid #3d4732; border-radius: 14px; background: #20271b; }
+.collection-panel .recently-added-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.collection-panel .recently-added h3 { display: flex; align-items: center; gap: 8px; margin: 0; color: #dbe7c4; font-size: 15px; font-weight: 600; }
+.collection-panel .recently-added h3 svg { color: #b7c68c; flex-shrink: 0; }
+.collection-panel .recently-added-heading p { margin: 7px 0 0; color: #929d84; font-size: 11px; line-height: 1.6; }
+.collection-panel .recently-added-heading > span { color: #929d84; font-size: 10px; }
+.collection-panel .recently-added .collection-card { min-width: 0; }
+.collection-panel .recently-added .recently-added-date { color: #a2ad91; font-size: 9px; }
+@media (max-width: 800px) {
+  .collection-panel .collection-delete { min-width: 44px; min-height: 44px; }
+}
+@media (max-width: 560px) {
+  .collection-panel .recently-added { padding: 12px; }
+  .collection-panel .recently-added-grid { grid-template-columns: 1fr; }
+  .collection-panel .recently-added .collection-card { gap: 8px; padding: 10px; }
+  .collection-panel .recently-added .collection-delete span { display: none; }
+}

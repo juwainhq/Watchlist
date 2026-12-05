@@ -4,6 +4,7 @@ import {validMalId, watchStatuses, needsAnimePoster} from './anime.js';
 import {findBundledTitle, applyCategoryChange, matchesCategoryChange} from './collection.js';
 import {announceCategoryChange, observeLocalCategoryChanges, isTitleId} from './categoryChanges.js';
 import {publicDataCache} from './publicDataCache.js';
+import {creationTime} from './titleDates.js';
 
 const toDbType = {'TV Shows':'TV Show', 'K-Dramas':'K-Drama', Movies:'Movie', Anime:'Anime'};
 const fromDbType = Object.fromEntries(Object.entries(toDbType).map(([ui,db])=>[db,ui]));
@@ -21,7 +22,7 @@ export function getServices() {
 export function fromShow(row) {
   const anime = row.type === 'Anime';
   const rating = anime ? row.mal_rating : row.tmdb_rating;
-  return {id:row.id,title:row.title,type:fromDbType[row.type],group:fromDbCategory[row.category],poster:normalizePosterUrl(row.poster_url),description:row.description || '',genre:row.genre || '',rating:rating == null ? null : Number(rating),year:row.release_year || '',note:row.note || '',
+  return {...(creationTime(row.created_at)!==null?{createdAt:row.created_at}:{}),id:row.id,title:row.title,type:fromDbType[row.type],group:fromDbCategory[row.category],poster:normalizePosterUrl(row.poster_url),description:row.description || '',genre:row.genre || '',rating:rating == null ? null : Number(rating),year:row.release_year || '',note:row.note || '',
     ...(anime ? {malId:row.mal_id == null ? null : Number(row.mal_id), malScore:row.mal_score == null ? null : Number(row.mal_score), watchStatus:row.watch_status || '', metadataState:row.mal_metadata_state || null} : {}),
   };
 }
@@ -70,8 +71,8 @@ export async function listShows(client) {
 
 // Warm visits validate a small index, not hundreds of full synopses/notes.
 // New/changed records alone are fetched in full; category-only moves are patched.
-const showIndexFields = 'id,title,type,category,poster_url,release_year,mal_id,mal_score,watch_status,mal_metadata_state';
-const indexSignature = item=>JSON.stringify([item.title,item.type,item.poster,item.year,item.malId,item.malScore,item.watchStatus,item.metadataState]);
+const showIndexFields = 'id,title,type,category,poster_url,release_year,genre,mal_id,mal_score,watch_status,mal_metadata_state';
+const indexSignature = item=>JSON.stringify([item.title,item.type,item.poster,item.year,item.genre,item.malId,item.malScore,item.watchStatus,item.metadataState]);
 export async function reconcileCachedShows(client,cached) {
   const index=(await showRows(client,showIndexFields)).map(fromShow).filter(item=>item.type&&item.group);
   const byId=new Map(cached.map(item=>[item.id,item]));
@@ -110,6 +111,7 @@ export async function insertShow(client,input) {
     if (error.code === '23505' && values.mal_id) throw new Error('This MAL anime is already published. Re-import its MAL export to update its score and status, or delete it before adding it again.');
     throw error;
   }
+  if (!isTitleId(data?.id)) throw new Error('Supabase did not confirm the new title was saved. Check your published titles before retrying.');
   return data;
 }
 export async function upsertAnimeShow(client, input) {
