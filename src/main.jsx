@@ -64,9 +64,11 @@ function App(){
  const changeTab = (t) => {setTab(t); setFilter('All'); setQuery(''); closeMenu(); window.scrollTo({top:0,behavior:'smooth'});};
  const random = () => { const choices=Object.values(fullCollection[tab]).flat().filter(x=>x.group !== 'Disliked'); setPicked(choices[Math.floor(Math.random()*choices.length)]); };
  return <div className="app-shell">
-  {isOpen && <div className="mobile-menu-backdrop" aria-hidden="true" onClick={closeMenu}/>}
-  <aside id="library-navigation" ref={sidebarRef} className={`sidebar${isOpen ? ' is-open' : ''}`} role={isOpen ? 'dialog' : undefined} aria-label="Library navigation" aria-modal={isOpen ? true : undefined} aria-hidden={isMobile && !isOpen ? true : undefined} inert={isMobile && !isOpen} tabIndex={isOpen ? -1 : undefined}>
-   <button type="button" className="mobile-menu-close" onClick={closeMenu} aria-label="Close navigation menu"><X size={20} aria-hidden="true"/></button>
+  {isOpen && <div className="mobile-menu-backdrop" style={{display:'block',position:'fixed',inset:0,zIndex:1000}} aria-hidden="true" onClick={closeMenu}/>}
+  {/* Never mount a closed mobile sidebar: legacy CSS cannot reveal it or
+      reserve any space. Desktop keeps the original persistent sidebar. */}
+  {(!isMobile || isOpen) && <aside id="library-navigation" ref={sidebarRef} className={`sidebar${isOpen ? ' is-open' : ''}`} style={isMobile ? {display:'flex',position:'fixed',top:0,left:0,bottom:0,width:'min(300px, calc(100vw - 48px))',height:'100dvh',zIndex:1001} : undefined} role={isOpen ? 'dialog' : undefined} aria-label="Library navigation" aria-modal={isOpen ? true : undefined} tabIndex={isOpen ? -1 : undefined}>
+   <button type="button" className="mobile-menu-close" style={isMobile ? {display:'grid'} : undefined} onClick={closeMenu} aria-label="Close navigation menu"><X size={20} aria-hidden="true"/></button>
    <div className="brand"><div className="brand-icon"><Bookmark size={18} fill="currentColor"/></div><div><strong>the watchlist<span>.</span></strong><small>A PERSONAL COLLECTION</small></div></div>
    <div className="side-label">YOUR LIBRARY</div>
    <nav className="side-nav" aria-label="Your library">
@@ -76,9 +78,9 @@ function App(){
    <div className="side-label">THE COLLECTION</div>
    <div className="side-sections">{sections.map(s=>{const Icon=icons[s];return <button key={s} onClick={()=>{setFilter(s); closeMenu(); document.getElementById('collection')?.scrollIntoView({behavior:'smooth'});}}><Icon size={16}/>{s}<span>{fullCollection[tab][s].length}</span></button>})}</div>
    <div className="side-bottom"><div className="little-star">✳</div><div><strong>Made for the stories</strong><span>worth remembering.</span></div></div>
-  </aside>
-  <main inert={isOpen}>
-   <header className="topbar"><button type="button" className="mobile-menu-toggle" ref={buttonRef} aria-label="Open navigation menu" aria-expanded={isOpen} aria-controls="library-navigation" aria-haspopup="dialog" onClick={openMenu}><Menu size={20} aria-hidden="true"/></button><div className="topbar-caption"><span className="status-dot"/> A LITTLE CORNER OF THE INTERNET</div><div className="top-right"><a className="admin-link" href={links.admin}>ADMIN ↗</a><span>CURATED WITH CARE</span><span className="top-sparkle">✳</span></div></header>
+  </aside>}
+  <main id="library-content" style={isMobile ? {marginLeft:0,width:'100%',minWidth:0} : undefined} inert={isOpen}>
+   <header className="topbar"><button type="button" className="mobile-menu-toggle" style={isMobile ? {display:'grid',width:44,height:44,flexShrink:0} : undefined} ref={buttonRef} aria-label="Open navigation menu" aria-expanded={isOpen} aria-controls={isOpen ? 'library-navigation' : undefined} aria-haspopup="dialog" onClick={openMenu}><Menu size={20} aria-hidden="true"/></button><div className="topbar-caption"><span className="status-dot"/> A LITTLE CORNER OF THE INTERNET</div><div className="top-right"><a className="admin-link" href={links.admin}>ADMIN ↗</a><span>CURATED WITH CARE</span><span className="top-sparkle">✳</span></div></header>
    <div className="main-inner">
     <section className="intro"><div className="intro-copy"><div className="eyebrow"><span className="eyebrow-line"/> THE PERSONAL EDIT <span> / </span> EST. FOR THE LOVE OF STORIES</div><h1>For the love of<br/><em>good stories.</em></h1><p>A little collection of shows and films that stayed with me.<br className="desktop-break"/> The favorites, the fun, and everything in between.</p><div className="intro-foot"><span className="mini-avatars"><i>✦</i><i>♥</i><i>✳</i></span><span>ONE WATCHLIST, MANY FEELINGS</span></div></div>
      <div className="intro-aside"><div className="quote-mark">“</div><p>Some stories just<br/><em>feel like home.</em></p><div className="quote-bottom"><span>THE COLLECTION</span><span>✳</span></div></div>

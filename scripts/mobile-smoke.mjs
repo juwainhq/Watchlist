@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import {existsSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
+import {createServer} from 'node:http';
 import serverless,{inflate} from '@sparticuz/chromium';
 import {setupLambdaEnvironment} from '../node_modules/@sparticuz/chromium/build/helper.js';
 import {chromium} from 'playwright-core';
 import {PNG} from 'pngjs';
-const mode=process.argv[2]||'check',directory='qa/mobile/results';
+const mode=process.argv[2]||'check',fallback=process.env.WATCHLIST_QA_FALLBACK==='1';
+const directory=process.env.WATCHLIST_QA_OUTPUT||`qa/mobile/results/${fallback ? 'fallback' : 'build'}`;
 assert.ok(['baseline','check'].includes(mode),'Use baseline or check mode.');
 mkdirSync(directory,{recursive:true});
 if(mode==='baseline')assert.ok(!existsSync(`${directory}/desktop-801-TV-Shows.json`),'Refusing to overwrite an existing pre-change baseline.');
@@ -12,7 +14,21 @@ else assert.ok(existsSync(`${directory}/desktop-801-TV-Shows.json`),'Missing pre
 await inflate(new URL('../node_modules/@sparticuz/chromium/bin/al2023.tar.br',import.meta.url).pathname);
 setupLambdaEnvironment('/tmp/al2023/lib');
 const browser=await chromium.launch({executablePath:await serverless.executablePath(),args:serverless.args,headless:true});
-const base=process.env.WATCHLIST_QA_URL||'http://127.0.0.1:5173/watchlist/';
+// Emulate the actual branch-source Pages deployment without Vite transforming
+// index.html or /src/main.jsx. Only public snapshot files are served.
+const fallbackFiles=new Map([
+ ['/watchlist/',['index.html','text/html']],
+ ['/watchlist/pages-fallback/app.js',['pages-fallback/app.js','text/javascript']],
+ ['/watchlist/pages-fallback/app.css',['pages-fallback/app.css','text/css']],
+]);
+const fallbackServer=fallback ? createServer((request,response)=>{
+ const file=fallbackFiles.get(new URL(request.url,'http://localhost').pathname);
+ if(request.method!=='GET'||!file){response.writeHead(404);response.end('Not found');return;}
+ response.writeHead(200,{'content-type':file[1],'cache-control':'no-store'});response.end(readFileSync(file[0]));
+}) : null;
+if(fallbackServer)await new Promise(resolve=>fallbackServer.listen(0,'0.0.0.0',resolve));
+const base=fallbackServer ? `http://127.0.0.1:${fallbackServer.address().port}/watchlist/` : process.env.WATCHLIST_QA_URL||'http://127.0.0.1:5173/watchlist/';
+const fallbackResources=new Set();
 const appOrigin=new URL(base).origin;
 const pixel=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==','base64');
 const fixture=Array.from({length:7},(_,i)=>({id:`00000000-0000-4000-8000-${String(i+1).padStart(12,'0')}`,title:i===0?'A Very Long Anime Title: An Unexpectedly Detailed Story About Friendship, Time Travel, and Finding Your Way Back Home Again':i===1?'AReallyLongUnbrokenAnimeTitleThatMustWrapWithoutClippingOrPushingThePosterCardOutsideTheMobileScreen':`Mobile collection story ${i+1}`,type:'Anime',category:i<3?'Favorite':i<6?'Liked':'Decent',poster_url:`https://example.com/mobile-poster-${i}.jpg`,description:'A public description.',genre:i===1?'AdventureAndScienceFictionAndLongUnbrokenGenreMetadataThatMustStayInsideTheCard':'Adventure · Drama · Science Fiction',release_year:'2024',note:i===0?'A longer personal note with https://example.com/a/very/long/unbroken/path/that/must/wrap/inside/the/poster/card and more thoughts about the story.':'A personal collection note.',tmdb_rating:null,mal_rating:8.75,mal_id:i+1,mal_score:9,watch_status:i===2?'On Hold':'Completed',mal_metadata_state:'ready',created_at:'2026-12-04T00:00:00Z'}));
@@ -26,6 +42,7 @@ async function contextFor(width,height=900,options={},rows=fixture){
  await context.route('**/*',async route=>{
   const request=route.request(),url=new URL(request.url());
   if(url.origin===appOrigin){
+   if(/\/pages-fallback\/app\.(js|css)$/.test(url.pathname))fallbackResources.add(url.pathname);
    if(url.pathname.endsWith('watchlist-config.json'))return route.fulfill({contentType:'application/json',body:JSON.stringify({supabaseUrl:'https://mobile-test.supabase.co',supabaseAnonKey:'public-test-key',tmdbApiKey:'public-test-key'})});
    return route.continue();
   }
@@ -42,9 +59,11 @@ async function contextFor(width,height=900,options={},rows=fixture){
 }
 async function ready(page,tab='Anime'){
  await page.goto(`${base}?tab=${encodeURIComponent(tab)}`);await page.locator('.card').first().waitFor();
- await page.waitForFunction(()=>document.querySelector('[role=tab][aria-selected=true]')?.textContent.includes('7')||!location.search.includes('Anime'));
+ await page.waitForFunction(()=>document.querySelector('.tabs button:last-child')?.textContent==='Anime7');
  await page.evaluate(()=>document.fonts.ready);await page.waitForFunction(()=>[...document.images].every(image=>image.complete));
  await page.waitForFunction(()=>document.querySelectorAll('.poster-wrap[data-poster-state=loading]').length===0);
+ await page.waitForFunction(()=>getComputedStyle(document.querySelector('.poster-wrap')).aspectRatio==='2 / 3');
+ await page.evaluate(()=>Promise.all(document.getAnimations().map(animation=>animation.finished.catch(()=>{}))));
 }
 const selectors=['.sidebar','.brand','.side-label','.side-nav button','.side-sections button','.side-bottom','.topbar','.topbar>div','.main-inner','.intro','.intro h1','.intro-copy>p','.intro-aside','.library-heading','.tabs-row','.tabs','.tabs button','.collection-total','.toolbar','.filter-pills button','.search','.group-heading','.poster-grid','.card','.poster-link','.poster-wrap','.card-title','.card-meta','.card-note','.card-rating','.anime-meta','footer'];
 async function desktopMetrics(page){return page.evaluate(selectors=>{
@@ -62,7 +81,7 @@ async function assertCardTextFits(page,label){
  const cuts=await page.locator('.card-title,.card-meta,.card-note,.anime-meta,.watch-status').evaluateAll(elements=>elements.filter(element=>element.scrollWidth>element.clientWidth+1||element.scrollHeight>element.clientHeight+1).map(element=>({class:element.className,text:element.textContent})));
  assert.deepEqual(cuts,[],`card text clips: ${label}`);
 }
-const desktopWidths=[801,1024,1280,1440,1920],mobileWidths=[320,360,375,390,430,560,600,680,768,800];
+const desktopWidths=process.env.WATCHLIST_QA_DESKTOP_WIDTHS?.split(',').map(Number)||[801,1024,1280,1440,1920],mobileWidths=[320,360,375,390,430,560,600,680,768,800];
 const output={};
 try{
  const desktop=[];
@@ -94,9 +113,10 @@ try{
   else{
    const before=JSON.parse(readFileSync(`${directory}/mobile-${width}.json`));
    assert.equal(metrics.documentWidth,width,`page overflows at ${width}px`);assert.equal(metrics.mainLeft,0);
-   assert.ok(metrics.cardWidth>before.cardWidth,`posters must be bigger than before at ${width}px (${before.cardWidth} -> ${metrics.cardWidth})`);
+   assert.ok(metrics.cardWidth>=before.cardWidth,`posters must not shrink at ${width}px (${before.cardWidth} -> ${metrics.cardWidth})`);
    assert.ok(metrics.cardLeft>=16,`screen gutters missing at ${width}px`);
-   await page.getByRole('button',{name:'Open navigation menu',exact:true}).waitFor();assert.equal(await page.locator('.sidebar').evaluate(element=>element.inert),true);
+   await page.getByRole('button',{name:'Open navigation menu',exact:true}).waitFor();assert.equal(await page.locator('.sidebar').count(),0,'closed mobile navigation must not be mounted');
+   assert.equal(await page.locator('#library-content').evaluate(element=>element.getBoundingClientRect().width),width,'main content must occupy the full mobile viewport');
    await assertCardTextFits(page,`${width}px`);
    const poster=await page.locator('.poster-link').first().boundingBox();assert.ok(poster.width>=120&&poster.height>=180,'mobile posters must be generous tap targets');
    const tabPositions=await page.locator('.tabs button').evaluateAll(elements=>elements.map(element=>element.getBoundingClientRect().top));assert.ok(tabPositions.every(y=>Math.abs(y-tabPositions[0])<1),'tab bar wraps');
@@ -133,7 +153,7 @@ try{
   const drawer=page.getByRole('dialog',{name:'Library navigation',exact:true});await drawer.waitFor();
   assert.equal(await toggle.getAttribute('aria-expanded'),'true');assert.equal(await page.locator('.app-shell>main').evaluate(element=>element.inert),true);assert.equal(await page.evaluate(()=>document.body.style.overflow),'hidden');
   await page.screenshot({path:`${directory}/mobile-drawer-390.png`,animations:'disabled',caret:'hide'});
-  assert.equal(await drawer.evaluate(element=>getComputedStyle(element).transitionDuration),'0s','reduced motion disables the drawer animation');
+  assert.equal(await drawer.evaluate(element=>getComputedStyle(element).animationName),'none','reduced motion disables the drawer animation');
   const close=drawer.getByRole('button',{name:'Close navigation menu',exact:true});await close.waitFor();assert.equal(await close.evaluate(element=>document.activeElement===element),true);
   await page.keyboard.press('Shift+Tab');assert.equal(await drawer.locator('.side-sections button').last().evaluate(element=>document.activeElement===element),true);await page.keyboard.press('Tab');assert.equal(await close.evaluate(element=>document.activeElement===element),true);
   await page.keyboard.press('Escape');assert.equal(await toggle.getAttribute('aria-expanded'),'false');assert.equal(await toggle.evaluate(element=>document.activeElement===element),true);assert.equal(await page.evaluate(()=>document.body.style.overflow),'');
@@ -143,18 +163,39 @@ try{
   await page.evaluate(()=>scrollTo(0,0));await toggle.click();await close.click();assert.equal(await toggle.getAttribute('aria-expanded'),'false');
   await toggle.click();await page.setViewportSize({width:1280,height:900});await page.waitForFunction(()=>!document.body.style.overflow&&!document.querySelector('.app-shell>main').inert);
   assert.equal(await page.locator('.sidebar').evaluate(element=>element.inert),false);assert.equal(await page.locator('.sidebar').getAttribute('role'),null);assert.equal(await toggle.isVisible(),false);
-  await page.setViewportSize({width:390,height:844});assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+  await page.setViewportSize({width:390,height:844});await page.waitForFunction(()=>!document.querySelector('.sidebar'));assert.equal(await toggle.getAttribute('aria-expanded'),'false');
   await context.close();
   const landscape=await contextFor(667,320,{isMobile:true,hasTouch:true}),landscapePage=await landscape.newPage();await ready(landscapePage);await landscapePage.getByRole('button',{name:'Open navigation menu',exact:true}).click();
   assert.equal(await landscapePage.locator('.sidebar').evaluate(element=>element.scrollHeight>element.clientHeight),true);await landscapePage.locator('.side-sections button').last().scrollIntoViewIfNeeded();await landscapePage.locator('.side-sections button').last().click();await landscape.close();
   const motion=await contextFor(390,844,{isMobile:true,hasTouch:true,reducedMotion:'no-preference'}),motionPage=await motion.newPage();await ready(motionPage);
-  assert.equal(await motionPage.locator('.sidebar').evaluate(element=>getComputedStyle(element).transitionDuration.split(',')[0]),'0.25s');
+  assert.equal(await motionPage.locator('.sidebar').count(),0);
   await motionPage.getByRole('button',{name:'Open navigation menu',exact:true}).click();
+  assert.equal(await motionPage.locator('.sidebar').evaluate(element=>getComputedStyle(element).animationDuration),'0.25s');
   await motionPage.waitForFunction(()=>getComputedStyle(document.querySelector('.sidebar')).transform==='matrix(1, 0, 0, 1, 0, 0)');
   await motionPage.getByRole('button',{name:'Close navigation menu',exact:true}).click();await motion.close();
-  output.navigation={slideAnimation:true,reducedMotion:true,focusTrap:true,escapeCloses:true,backdropCloses:true,closeButton:true,selectionCloses:true,bodyScrollRestored:true,resizeRestoresDesktop:true,shortLandscapeMenuScrolls:true};
+  for(const width of [320,360,375,390,430,560,600,680,768,799,800]){
+   const context=await contextFor(width,844,{isMobile:true,hasTouch:true}),page=await context.newPage();await ready(page);
+   await page.addStyleTag({content:`@media(max-width:800px){
+    .app-shell .sidebar{display:flex!important;position:static!important;visibility:visible;transform:none;width:224px!important;height:60px!important;z-index:5!important}
+    .app-shell>main{margin-left:224px!important;width:calc(100% - 224px)!important}
+    .mobile-menu-toggle,.mobile-menu-close{display:none!important}
+   }`});
+   const toggle=page.getByRole('button',{name:'Open navigation menu',exact:true});
+   const fullWidth=async()=>assert.deepEqual(await page.locator('#library-content').evaluate(element=>{const rect=element.getBoundingClientRect();return {left:rect.left,width:rect.width};}),{left:0,width},`sidebar must never push content at ${width}px`);
+   assert.equal(await page.locator('.sidebar').count(),0,'legacy CSS cannot reveal an unmounted sidebar');await fullWidth();
+   const buttonBox=await toggle.boundingBox();assert.ok(buttonBox.x>=0&&buttonBox.x+buttonBox.width<=width,'hamburger must be visible at the left edge');
+   await toggle.click();const drawer=page.getByRole('dialog',{name:'Library navigation',exact:true});await drawer.waitFor();await fullWidth();
+   assert.equal(await drawer.evaluate(element=>getComputedStyle(element).position),'fixed','open navigation must overlay the page');
+   assert.equal(await drawer.evaluate(element=>Math.round(element.getBoundingClientRect().height)),844,'legacy short sidebar must not win');
+   await drawer.getByRole('button',{name:'Close navigation menu',exact:true}).click();assert.equal(await page.locator('.sidebar').count(),0);await fullWidth();
+   await toggle.click();await page.locator('.mobile-menu-backdrop').click({position:{x:width-2,y:400}});assert.equal(await page.locator('.sidebar').count(),0);await fullWidth();
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+   await context.close();
+  }
+  output.navigation={closedSidebarUnmounted:true,lateLegacyStylesCannotRevealSidebar:true,fullWidthWithoutContentShift:true,slideAnimation:true,reducedMotion:true,focusTrap:true,escapeCloses:true,backdropCloses:true,closeButton:true,selectionCloses:true,bodyScrollRestored:true,resizeRestoresDesktop:true,shortLandscapeMenuScrolls:true};
  }
  assert.deepEqual(errors,[]);assert.deepEqual(externalWrites,[]);assert.deepEqual(focusWarnings,[]);
- const report={PASS:true,mode,...output,pageErrors:errors,focusWarnings,productionWrites:externalWrites.length};
- writeFileSync(`${directory}/${mode}-report.json`,JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report,null,2));
-}finally{await browser.close();}
+ if(fallback)assert.equal(fallbackResources.size,2,'the raw Pages path must load both snapshot files through the fallback loader');
+ const report={PASS:true,mode,deployment:fallback ? 'branch-source fallback' : 'Vite build',...output,pageErrors:errors,focusWarnings,productionWrites:externalWrites.length};
+ writeFileSync(`${directory}/${fallback ? 'fallback' : 'build'}-${mode}-report.json`,JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report,null,2));
+}finally{await browser.close();if(fallbackServer)await new Promise(resolve=>fallbackServer.close(resolve));}

@@ -3,7 +3,14 @@
 .mobile-menu-toggle, .mobile-menu-close, .mobile-menu-backdrop { display: none; }
 
 @media (max-width: 800px) {
-  .app-shell > main { margin-left: 0; min-width: 0; }
+  /* Critical layout rules outrank the old 224px sidebar/68px rail rules,
+     even if a legacy stylesheet is loaded after this one. */
+  .app-shell > #library-content {
+    margin-left: 0 !important;
+    width: 100% !important;
+    max-width: 100%;
+    min-width: 0;
+  }
   .app-shell .main-inner {
     padding-left: max(16px, env(safe-area-inset-left));
     padding-right: max(16px, env(safe-area-inset-right));
@@ -19,8 +26,8 @@
   .app-shell .top-right { flex-shrink: 0; gap: 12px; }
   .app-shell .top-right > span:not(.top-sparkle) { display: none; }
   .app-shell .admin-link { display: inline-flex; align-items: center; min-height: 44px; }
-  .mobile-menu-toggle, .mobile-menu-close {
-    display: grid;
+  .app-shell .mobile-menu-toggle, .app-shell .mobile-menu-close {
+    display: grid !important;
     place-items: center;
     flex-shrink: 0;
     width: 44px;
@@ -36,17 +43,19 @@
     display: block;
     position: fixed;
     inset: 0;
-    z-index: 20;
+    z-index: 1000;
     background: rgba(5, 8, 5, .73);
     touch-action: none;
   }
-  .app-shell .sidebar {
-    position: fixed;
-    inset: 0 auto 0 0;
-    z-index: 21;
-    width: min(300px, calc(100vw - 48px));
-    height: 100vh;
-    height: 100dvh;
+  .app-shell > #library-navigation.sidebar {
+    display: none !important;
+    position: fixed !important;
+    inset: 0 auto 0 0 !important;
+    margin: 0 !important;
+    z-index: 1001 !important;
+    width: min(300px, calc(100vw - 48px)) !important;
+    height: 100vh !important;
+    height: 100dvh !important;
     padding: max(24px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
     flex-direction: column;
     align-items: stretch;
@@ -56,9 +65,17 @@
     overscroll-behavior: contain;
     visibility: hidden;
     transform: translateX(-100%);
-    transition: transform .25s var(--ease-soft), visibility .25s;
   }
-  .app-shell .sidebar.is-open { visibility: visible; transform: translateX(0); }
+  .app-shell > #library-navigation.sidebar.is-open {
+    display: flex !important;
+    visibility: visible;
+    transform: translateX(0);
+    animation: mobile-navigation-enter .25s var(--ease-soft, ease) both;
+  }
+  @keyframes mobile-navigation-enter {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(0); }
+  }
   .app-shell .sidebar > * { flex-shrink: 0; }
   .app-shell .brand { margin: 0 36px 32px 3px; gap: 11px; }
   .app-shell .brand > div:last-child { display: block; }
@@ -108,5 +125,5 @@
   .app-shell .poster-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 26px 12px; }
 }
 @media (max-width: 800px) and (prefers-reduced-motion: reduce) {
-  .app-shell .sidebar { transition: none; }
+  .app-shell > #library-navigation.sidebar.is-open { animation: none; }
 }

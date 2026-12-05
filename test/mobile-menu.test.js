@@ -136,3 +136,30 @@ test('responsive styles cannot change the desktop design beyond the existing 800
   const styles = [...source.matchAll(/import ['"]([^'"]+\.css)['"]/g)].map(match=>match[1]);
   assert.equal(styles.at(-1), './mobile.css', 'mobile overrides must follow the existing responsive styles');
 });
+
+function mobileLayoutRules() {
+  const css = readFileSync('src/mobile.css','utf8').replace(/\/\*[\s\S]*?\*\//g,'');
+  const mobile = topLevelRules(css).find(rule=>rule.selector === '@media (max-width: 800px)');
+  return topLevelRules(mobile.body);
+}
+
+test('mobile sidebar is forcibly hidden by default and only the open overlay can be displayed', () => {
+  const rules = mobileLayoutRules();
+  const closed = rules.find(rule=>rule.selector === '.app-shell > #library-navigation.sidebar');
+  const open = rules.find(rule=>rule.selector === '.app-shell > #library-navigation.sidebar.is-open');
+  assert.match(closed.body, /display:\s*none\s*!important\s*;/);
+  assert.match(closed.body, /position:\s*fixed\s*!important\s*;/);
+  assert.match(closed.body, /inset:\s*0 auto 0 0\s*!important\s*;/);
+  assert.match(closed.body, /transform:\s*translateX\(-100%\)\s*;/);
+  assert.match(open.body, /display:\s*flex\s*!important\s*;/);
+  assert.match(open.body, /animation:\s*mobile-navigation-enter\b/);
+});
+
+test('mobile content cannot retain a sidebar offset and the hamburger cannot inherit display:none', () => {
+  const rules = mobileLayoutRules();
+  const main = rules.find(rule=>rule.selector === '.app-shell > #library-content');
+  const controls = rules.find(rule=>rule.selector.includes('.app-shell .mobile-menu-toggle'));
+  assert.match(main.body, /margin-left:\s*0\s*!important\s*;/);
+  assert.match(main.body, /width:\s*100%\s*!important\s*;/);
+  assert.match(controls.body, /display:\s*grid\s*!important\s*;/);
+});
