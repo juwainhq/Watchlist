@@ -92,6 +92,8 @@ npm run dev
 
 Open the Vite URL. `npm test` checks the application logic and branch-source fallback. `npm run build` produces a static Pages site in `dist/`; `npm run preview -- --mode pages` previews it at `/watchlist/`. Supabase, TMDB and AniList require an internet connection. `npm test` includes synthetic MAL XML, score/status mapping, XML-first bulk saving and confirmed-count progress, idempotent/partial/cancelled imports, three-entry/two-second poster-recovery batches, immediate per-item saves, rate-limit/network retry progress and resume, metadata-only repository writes, public collection refresh, AniList throttling/retry and source-aware metadata tests; these tests do not write to the production collection.
 
+The public collection's mobile-only drawer and layout are scoped to screens up to 800px; desktop styles stay unchanged. See [mobile responsiveness checks](qa/mobile/README.md) for the optional mocked browser regression comparison.
+
 ## GitHub Pages
 
 In **Settings → Pages**, choose **GitHub Actions** as the source. The workflow builds and deploys `dist/` on pushes, subject to your `github-pages` environment's branch protections. It uses the configured Pages base path; the default local Pages build uses `/watchlist/` in `vite.config.js`. If the repository name or custom domain changes, update that default as well.
