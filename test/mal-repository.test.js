@@ -105,11 +105,11 @@ test('metadata cannot recreate deleted rows, report RLS-filtered writes as saved
 
 test('saved metadata-state fields round-trip and resumable collections read beyond one database page', async () => {
   for(const metadataState of [null,'pending','ready','failed']) assert.equal(fromShow({...rowFor(input),mal_metadata_state:metadataState}).metadataState,metadataState);
-  const rows=Array.from({length:473},(_,i)=>({...rowFor(input),id:`saved-${i}`,mal_id:i+1}));
-  const {client,calls}=mockClient(request=>Response.json(rows.slice(Number(request.url.searchParams.get('offset')),Number(request.url.searchParams.get('offset'))+100)));
+  const rows=Array.from({length:1073},(_,i)=>({...rowFor(input),id:`saved-${i}`,mal_id:i+1}));
+  const {client,calls}=mockClient(request=>Response.json(rows.slice(Number(request.url.searchParams.get('offset')),Number(request.url.searchParams.get('offset'))+Number(request.url.searchParams.get('limit')))));
   const saved=await listShows(client);
-  assert.equal(saved.length,473);assert.equal(calls.length,5);
-  assert.equal(saved[472].malId,473);assert.ok(saved.every(item=>item.metadataState==='pending'));
+  assert.equal(saved.length,1073);assert.equal(calls.length,3);
+  assert.equal(saved[1072].malId,1073);assert.ok(saved.every(item=>item.metadataState==='pending'));
 });
 
 test('the nullable metadata-state migration preserves legacy records, constraints, table grants and RLS', () => {

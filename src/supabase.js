@@ -1,7 +1,9 @@
-import {createClient} from '@supabase/supabase-js';
 import {getSiteConfig, hasSupabaseConfig} from './config.js';
 import {normalizePosterUrl} from './posterUrl.js';
 import {validMalId, watchStatuses, needsAnimePoster} from './anime.js';
+import {findBundledTitle, applyCategoryChange, matchesCategoryChange} from './collection.js';
+import {announceCategoryChange, observeLocalCategoryChanges, isTitleId} from './categoryChanges.js';
+import {publicDataCache} from './publicDataCache.js';
 
 const toDbType = {'TV Shows':'TV Show', 'K-Dramas':'K-Drama', Movies:'Movie', Anime:'Anime'};
 const fromDbType = Object.fromEntries(Object.entries(toDbType).map(([ui,db])=>[db,ui]));
@@ -9,8 +11,9 @@ const toDbCategory = {Favorites:'Favorite', Liked:'Liked', Decent:'Decent', Disl
 const fromDbCategory = Object.fromEntries(Object.entries(toDbCategory).map(([ui,db])=>[db,ui]));
 let servicesPromise;
 export function getServices() {
-  if (!servicesPromise) servicesPromise = getSiteConfig().then(config => {
+  if (!servicesPromise) servicesPromise = getSiteConfig().then(async config => {
     if (!hasSupabaseConfig(config)) throw new Error('Supabase is not configured. Set its public project URL and anon key in watchlist-config.json.');
+    const {createClient} = await import('@supabase/supabase-js');
     return {client:createClient(config.supabaseUrl,config.supabaseAnonKey),config};
   }).catch(error => {servicesPromise = undefined; throw error;});
   return servicesPromise;
@@ -49,16 +52,56 @@ export function normalizeTitle(input) {
   }
   return values;
 }
-export async function listShows(client) {
+export const SHOWS_PAGE_SIZE = 500;
+async function showRows(client,fields = '*') {
   const rows = [];
-  const pageSize = 100;
+  const pageSize = SHOWS_PAGE_SIZE;
   for (let offset = 0; ; offset += pageSize) {
-    const {data,error} = await client.from('shows').select('*').order('created_at',{ascending:false}).order('id',{ascending:false}).range(offset,offset + pageSize - 1);
+    const {data,error} = await client.from('shows').select(fields).order('created_at',{ascending:false}).order('id',{ascending:false}).range(offset,offset + pageSize - 1);
     if (error) throw error;
     rows.push(...data);
     if (data.length < pageSize) break;
   }
-  return rows.map(fromShow).filter(item => item.type && item.group);
+  return rows;
+}
+export async function listShows(client) {
+  return (await showRows(client)).map(fromShow).filter(item => item.type && item.group);
+}
+
+// Warm visits validate a small index, not hundreds of full synopses/notes.
+// New/changed records alone are fetched in full; category-only moves are patched.
+const showIndexFields = 'id,title,type,category,poster_url,release_year,mal_id,mal_score,watch_status,mal_metadata_state';
+const indexSignature = item=>JSON.stringify([item.title,item.type,item.poster,item.year,item.malId,item.malScore,item.watchStatus,item.metadataState]);
+export async function reconcileCachedShows(client,cached) {
+  const index=(await showRows(client,showIndexFields)).map(fromShow).filter(item=>item.type&&item.group);
+  const byId=new Map(cached.map(item=>[item.id,item]));
+  const changed=index.filter(item=>!byId.has(item.id)||indexSignature(item)!==indexSignature(byId.get(item.id)));
+  for(let offset=0;offset<changed.length;offset+=100){
+    const ids=changed.slice(offset,offset+100).map(item=>item.id);
+    const {data,error}=await client.from('shows').select('*').in('id',ids);
+    if(error)throw error;
+    for(const id of ids)byId.delete(id);
+    for(const row of data || []){const item=fromShow(row);if(item.type&&item.group)byId.set(item.id,item);}
+  }
+  return index.flatMap(row=>{const item=byId.get(row.id);return item?[item.group===row.group?item:{...item,group:row.group}]:[];});
+}
+function replaceCachedShow(items,saved) {
+  return items.some(item=>item.id===saved.id) ? items.map(item=>item.id===saved.id?saved:item) : items;
+}
+function patchCachedCategory(project,change) {
+  if(!project || !change)return;
+  if(change.kind==='saved'){
+    publicDataCache.patch(project,'shows',items=>applyCategoryChange(items,change));
+    publicDataCache.patch(project,`title:${change.id}`,items=>applyCategoryChange(items,change));
+  }else{
+    publicDataCache.patch(project,'bundled',items=>applyCategoryChange(items,change,{appendBundled:true}));
+    publicDataCache.patch(project,`seed:${JSON.stringify([change.type,change.title])}`,items=>applyCategoryChange(items,change));
+  }
+}
+function serviceSubscription(setup,onError) {
+  let active=true,stop;
+  getServices().then(services=>{if(active)stop=setup(services);}).catch(error=>{if(active)onError(error);});
+  return ()=>{active=false;stop?.();};
 }
 export async function insertShow(client,input) {
   const values = normalizeTitle(input);
@@ -81,7 +124,9 @@ export async function upsertAnimeShow(client, input) {
 }
 export async function upsertMalTitle(input) {
   const {client} = await getServices();
-  return upsertAnimeShow(client, input);
+  const saved=await upsertAnimeShow(client,input);
+  const {config}=await getServices();publicDataCache.invalidate(config.supabaseUrl,'shows');
+  return saved;
 }
 // Phase one deliberately writes only XML/list fields. Omitted artwork, notes
 // and community ratings are never reset on a MAL-ID conflict.
@@ -100,7 +145,9 @@ export async function upsertAnimeBatch(client, inputs) {
 }
 export async function saveMalBatch(inputs) {
   const {client} = await getServices();
-  return upsertAnimeBatch(client, inputs);
+  const saved=await upsertAnimeBatch(client,inputs);
+  const {config}=await getServices();publicDataCache.invalidate(config.supabaseUrl,'shows');
+  return saved;
 }
 
 // Phase two is UPDATE-only and touches metadata columns, never title, category,
@@ -159,7 +206,11 @@ export async function updateAnimeMetadata(client, item, details, {timeout = MAL_
 }
 export async function enrichMalTitle(item, details) {
   const {client} = await getServices();
-  return updateAnimeMetadata(client,item,details);
+  const saved=await updateAnimeMetadata(client,item,details);
+  const {config}=await getServices();
+  publicDataCache.patch(config.supabaseUrl,'shows',items=>replaceCachedShow(items,saved));
+  publicDataCache.patch(config.supabaseUrl,`title:${item.id}`,()=>[saved]);
+  return saved;
 }
 
 export async function deleteShow(client, id) {
@@ -173,54 +224,207 @@ export async function deleteShow(client, id) {
 }
 export async function deleteTitle(id) {
   const {client} = await getServices();
-  return deleteShow(client, id);
+  const result=await deleteShow(client,id);
+  const {config}=await getServices();
+  publicDataCache.patch(config.supabaseUrl,'shows',items=>items.filter(item=>item.id!==id));
+  publicDataCache.invalidate(config.supabaseUrl,`title:${id}`);
+  return result;
 }
 
 // Public collections poll while managed artwork is pending or a saved Anime
-// poster is still missing, and only in visible tabs. Idle polls back off. Saved
-// posters appear without a second hundreds-title AniList queue in the public grid.
-export function observeShows(load,onData,onError,{pollForMetadata = false,pollInterval = 10000,maxPollInterval = 60000,schedule = setTimeout,cancel = clearTimeout,eventTarget = globalThis.window,isVisible = () => !globalThis.document?.hidden} = {}) {
+// poster is still missing. Confirmed category events patch just the category
+// immediately, then revalidate; a pre-event GET must not revert a newer rank.
+export function observeShows(load,onData,onError,{pollForMetadata = false,pollInterval = 10000,maxPollInterval = 60000,schedule = setTimeout,cancel = clearTimeout,eventTarget = globalThis.window,isVisible = () => !globalThis.document?.hidden,watchChanges,applyChange = applyCategoryChange,initialData} = {}) {
   let active = true, loading = false, timer, pending = false, delay = pollInterval, signature;
+  let current = initialData ?? null, revision = 0, queued = false;
+  if(current){pending=current.some(item=>needsAnimePoster(item)||(item.type==='Anime'&&item.metadataState==='pending'));onData(current,{cached:true});}
   function arm() {
     if (timer != null) cancel(timer);
     if (active && pollForMetadata && pending) timer = schedule(() => { timer = null; if (isVisible()) refresh(); else arm(); },delay);
   }
-  async function refresh() {
-    if (!active || loading) return;
+  async function refresh(urgent = false) {
+    if (!active) return;
+    if (loading) { if (urgent) queued = true; return; }
     if (timer != null) { cancel(timer); timer = null; }
     loading = true;
+    const started = revision;
     try {
       const items = await load();
-      if (active) {
-        // Explicit retries also cover failed/ready records with no poster, so
-        // don't stop watching just because their old marker isn't pending.
+      if (active && started === revision) {
         pending = items.some(item=>needsAnimePoster(item) || (item.type === 'Anime' && item.metadataState === 'pending'));
         const next = JSON.stringify(items.filter(item=>item.type === 'Anime').map(item=>[item.id,item.poster,item.metadataState]));
         delay = next === signature ? Math.min(maxPollInterval,delay * 2) : pollInterval;
         signature = next;
+        current = items;
         onData(items);
-      }
-    } catch (error) { delay = Math.min(maxPollInterval,delay * 2); if (active) onError(error); }
-    finally { loading = false; arm(); }
+      } else if (active) queued = true;
+    } catch (error) { delay = Math.min(maxPollInterval,delay * 2); if (active && started === revision) onError(error); }
+    finally {
+      loading = false;
+      if (active && queued) { queued = false; refresh(); } else arm();
+    }
   }
+  const changed = change => {
+    if (!active) return;
+    // Metadata-only UPDATEs carry the current category too. Ignore those so
+    // AniList recovery doesn't trigger a full collection fetch per poster.
+    if (change && current?.some(item=>matchesCategoryChange(item,change) && item.group === change.group)) return;
+    revision++;
+    if (current && change) {
+      const next = applyChange(current,change);
+      if (next !== current) { current = next; onData(next,{change:true}); }
+    }
+    signature = undefined; delay = pollInterval;
+    refresh(true);
+  };
+  const stopChanges = watchChanges?.(changed);
   refresh();
   const onFocus = () => {signature = undefined; delay = pollInterval; refresh();};
   eventTarget?.addEventListener('focus',onFocus);
-  return () => { active = false; if (timer != null) cancel(timer); eventTarget?.removeEventListener('focus',onFocus); };
+  eventTarget?.addEventListener('pageshow',onFocus);
+  return () => {
+    active = false;
+    if (timer != null) cancel(timer);
+    stopChanges?.();
+    eventTarget?.removeEventListener('focus',onFocus);
+    eventTarget?.removeEventListener('pageshow',onFocus);
+  };
 }
-export function subscribeTitles(onData,onError,options) {
-  return observeShows(async () => { const {client} = await getServices(); return listShows(client); },onData,onError,options);
+
+let categoryChannel = 0;
+export function observeCategoryChanges(onChange,{services = getServices,eventTarget = globalThis.window} = {}) {
+  let active = true, client, channel, project;
+  const notify = change => { if (active) {patchCachedCategory(project,change);onChange(change);} };
+  const stopLocal = observeLocalCategoryChanges(notify,{eventTarget});
+  services().then(result => {
+    if (!active) return;
+    client = result.client; project = result.config?.supabaseUrl;
+    channel = client.channel(`watchlist-categories-${++categoryChannel}`)
+      .on('postgres_changes',{event:'UPDATE',schema:'public',table:'shows'},payload => {
+        const row = payload.new;
+        if (isTitleId(row?.id) && Object.hasOwn(fromDbCategory,row.category)) notify({kind:'saved',id:row.id,group:fromDbCategory[row.category]});
+      })
+      .on('postgres_changes',{event:'*',schema:'public',table:'bundled_title_categories'},payload => {
+        const change = fromBundledCategory(payload.new);
+        if (change) notify({kind:'bundled',...change});
+        else if (payload.eventType === 'DELETE') notify(null);
+      })
+      .subscribe(status => { if (status === 'SUBSCRIBED') notify(null); });
+  }).catch(()=>{}); // Existing loaders report connection/config errors; focus refresh remains available.
+  return () => {
+    active = false; stopLocal();
+    if (channel) Promise.resolve(client.removeChannel(channel)).catch(()=>{});
+  };
+}
+
+export function subscribeTitles(onData,onError,{cache = true,...options} = {}) {
+  return serviceSubscription(({client,config})=>{
+    const project=config.supabaseUrl,cached=cache?publicDataCache.read(project,'shows'):null;
+    const load=()=>cache?publicDataCache.request(project,'shows',async snapshot=>({
+      value:snapshot?.fresh?await reconcileCachedShows(client,snapshot.value):await listShows(client),
+      at:snapshot?.fresh?snapshot.at:Date.now(),
+    })):listShows(client);
+    return observeShows(load,(items,info)=>{
+      if(!cache && !info?.cached && !info?.change)publicDataCache.write(project,'shows',items);
+      onData(items,info);
+    },onError,{
+      ...options,initialData:cached?.value,
+      watchChanges:notify=>observeCategoryChanges(change=>{if (!change || change.kind === 'saved') notify(change);}),
+    });
+  },onError);
+}
+
+function fromBundledCategory(row) {
+  if (!row || !Object.hasOwn(fromDbType,row.type) || !Object.hasOwn(fromDbCategory,row.category)) return null;
+  const type = fromDbType[row.type], group = fromDbCategory[row.category];
+  return findBundledTitle(type,row.title) ? {type,title:row.title,group} : null;
+}
+export async function listBundledCategories(client) {
+  const {data,error} = await client.from('bundled_title_categories').select('type,title,category');
+  if (error) throw error;
+  return (data || []).map(fromBundledCategory).filter(Boolean);
+}
+export function subscribeBundledCategories(onData,onError) {
+  return serviceSubscription(({client,config})=>observeShows(
+    ()=>publicDataCache.request(config.supabaseUrl,'bundled',async()=>({value:await listBundledCategories(client),at:Date.now()})),onData,onError,{
+      initialData:publicDataCache.read(config.supabaseUrl,'bundled')?.value,
+      watchChanges:notify=>observeCategoryChanges(change=>{if (!change || change.kind === 'bundled') notify(change);}),
+      applyChange:(items,change)=>applyCategoryChange(items,change,{appendBundled:true}),
+    }),onError);
+}
+
+export async function getBundledTitle(type,title) {
+  const item = findBundledTitle(type,title);
+  if (!item) return null;
+  const {client,config} = await getServices();
+  const key=`seed:${JSON.stringify([type,title])}`,version=publicDataCache.version(config.supabaseUrl,key);
+  const {data,error} = await client.from('bundled_title_categories').select('type,title,category').eq('type',toDbType[type]).eq('title',title).maybeSingle();
+  if (error) throw error;
+  const saved=data?fromBundledCategory(data):null;
+  if(data&&(!saved||saved.type!==type||saved.title!==title))throw new Error('Could not load the saved category.');
+  const result=saved?{...item,group:saved.group}:item;
+  publicDataCache.write(config.supabaseUrl,key,[result],{expectedVersion:version});
+  return result;
+}
+export function subscribeTitle(target,onData,onError) {
+  return serviceSubscription(({config})=>{
+    const project=config.supabaseUrl,key=target.id!=null?`title:${target.id}`:`seed:${JSON.stringify([target.type,target.title])}`;
+    let initialData=publicDataCache.read(project,key)?.value;
+    if(!initialData&&target.id){const item=publicDataCache.read(project,'shows')?.value.find(item=>item.id===target.id);if(item)initialData=[item];}
+    return observeShows(async () => {
+      const item = target.id != null ? await getTitle(target.id) : await getBundledTitle(target.type,target.title);
+      return item ? [item] : [];
+    },(items,info)=>onData(items[0] || null,info),onError,{
+      initialData,pollForMetadata:true,
+      watchChanges:notify=>observeCategoryChanges(change=>{if (!change || matchesCategoryChange(target,change)) notify(change);}),
+    });
+  },onError);
+}
+
+export const CATEGORY_SAVE_TIMEOUT = 15000;
+export async function updateShowCategory(client,id,group) {
+  if (!isTitleId(id)) throw new Error('Invalid title id.');
+  if (!Object.hasOwn(toDbCategory,group)) throw new Error('Choose Favorite, Liked, Decent or Disliked.');
+  const category = toDbCategory[group];
+  const {data,error} = await client.from('shows').update({category}).eq('id',id).select('*').abortSignal(AbortSignal.timeout(CATEGORY_SAVE_TIMEOUT)).maybeSingle();
+  if (error) throw error;
+  if (data?.id !== id || data.category !== category || !Object.hasOwn(fromDbType,data.type)) throw new Error('The category was not saved. The title may have been removed, or admin access may have changed.');
+  return fromShow(data);
+}
+export async function upsertBundledCategory(client,item,group) {
+  if (item?.id != null || !findBundledTitle(item?.type,item?.title)) throw new Error('Invalid bundled title.');
+  if (!Object.hasOwn(toDbCategory,group)) throw new Error('Choose Favorite, Liked, Decent or Disliked.');
+  const values = {type:toDbType[item.type],title:item.title,category:toDbCategory[group]};
+  const {data,error} = await client.from('bundled_title_categories').upsert(values,{onConflict:'type,title'}).select('type,title,category').abortSignal(AbortSignal.timeout(CATEGORY_SAVE_TIMEOUT)).maybeSingle();
+  if (error) throw error;
+  if (data?.type !== values.type || data.title !== values.title || data.category !== values.category) throw new Error('Supabase did not confirm the category was saved. Check admin access and try again.');
+  return {...item,group};
+}
+export async function saveTitleCategory(item,group) {
+  if (!Object.hasOwn(toDbCategory,group)) throw new Error('Choose Favorite, Liked, Decent or Disliked.');
+  if (item?.id != null ? !isTitleId(item.id) : !findBundledTitle(item?.type,item?.title)) throw new Error('Invalid title.');
+  const {client} = await getServices();
+  const saved = item.id != null ? await updateShowCategory(client,item.id,group) : await upsertBundledCategory(client,item,group);
+  const change=item.id != null ? {kind:'saved',id:item.id,group:saved.group} : {kind:'bundled',type:item.type,title:item.title,group:saved.group};
+  const {config}=await getServices();patchCachedCategory(config.supabaseUrl,change);
+  announceCategoryChange(change);
+  return saved;
 }
 export async function getTitle(id) {
-  if (typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return null;
-  const {client} = await getServices();
+  if (!isTitleId(id)) return null;
+  const {client,config} = await getServices();
+  const project=config.supabaseUrl,key=`title:${id}`,version=publicDataCache.version(project,key);
   const {data,error} = await client.from('shows').select('*').eq('id',id).maybeSingle();
   if (error) throw error;
-  return data ? fromShow(data) : null;
+  const item=data?fromShow(data):null;
+  if(item)publicDataCache.write(project,key,[item],{expectedVersion:version});
+  else publicDataCache.invalidate(project,key);
+  return item;
 }
-export function observeAdmin(onState) {
+
+export function observeAdmin(onState,{onChecking,services = getServices} = {}) {
   let active = true, subscription, revision = 0;
-  getServices().then(({client,config}) => {
+  services().then(({client,config}) => {
     if (!active) return;
     const verify = async (session, current) => {
       if (!session?.user) { if (active && current === revision) onState({status:'signed-out',config}); return; }
@@ -233,7 +437,7 @@ export function observeAdmin(onState) {
       }
     };
     // Defer database calls outside the auth callback to avoid SDK auth deadlocks.
-    const result = client.auth.onAuthStateChange((_event,session) => { const current = ++revision; setTimeout(()=>{if (active && current === revision) verify(session,current);},0); });
+    const result = client.auth.onAuthStateChange((_event,session) => { if (!active) return; const current = ++revision; onChecking?.(); setTimeout(()=>{if (active && current === revision) verify(session,current);},0); });
     subscription = result.data.subscription;
   }).catch(error => {if (active) onState({status:'setup',message:error.message});});
   return () => {active = false; revision++; subscription?.unsubscribe();};
@@ -250,5 +454,7 @@ export async function logout() {
 }
 export async function publishTitle(input) {
   const {client} = await getServices();
-  return insertShow(client,input);
+  const result=await insertShow(client,input);
+  const {config}=await getServices();publicDataCache.invalidate(config.supabaseUrl,'shows');
+  return result;
 }

@@ -1,0 +1,5 @@
+/* The batching wrapper must not introduce a layout/formatting box. */
+.collection-groups { display: contents; }
+.anime-load-more { display: block; min-height: 44px; margin: 20px auto 0; padding: 10px 20px; border: 1px solid var(--surface-border, #3b4133); border-radius: 999px; background: transparent; color: #b9c986; font: inherit; font-size: 11px; }
+.anime-load-more:hover { background: rgba(199,213,140,.06); }
+.anime-load-more span { margin-left: 8px; }

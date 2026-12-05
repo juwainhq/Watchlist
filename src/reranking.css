@@ -1,0 +1,12 @@
+/* Inline admin controls only; read-only detail labels keep their existing style. */
+.detail-page .personal-category.is-editable { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.detail-page .personal-category.is-editable > span { flex-shrink: 0; margin-right: 0; }
+.detail-page .detail-rerank { min-height: 38px; max-width: 100%; padding: 8px 28px 8px 10px; border: 1px solid #64764a; border-radius: 8px; background: #1b2118; color: #d9e5b9; font: 12px 'Inter', sans-serif; cursor: pointer; }
+.detail-page .detail-rerank:disabled { opacity: .65; cursor: wait; }
+.detail-page .rerank-status { color: #c2d398; font-size: 11px; line-height: 1.5; }
+.detail-page .rerank-error { margin-top: 8px; color: #dfbd9f; font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
+.detail-page .rerank-error button { min-height: 32px; padding: 0 4px; border: 0; background: none; color: #d9e5b9; font: inherit; text-decoration: underline; }
+@media (max-width: 800px) {
+  .detail-page .detail-rerank { min-height: 44px; }
+  .detail-page .rerank-error button { min-height: 44px; }
+}

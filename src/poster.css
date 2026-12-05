@@ -38,3 +38,9 @@
   font-weight: 400;
   letter-spacing: .3px;
 }
+
+/* Neutral skeleton occupies the existing poster frame: no layout shift. */
+.poster-wrap .poster-skeleton { position: absolute; inset: 0; overflow: hidden; background: #303231; }
+.poster-skeleton::after { content: ''; position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, rgba(255,255,255,.07), transparent); animation: poster-skeleton-pulse 1.5s ease-in-out infinite; }
+@keyframes poster-skeleton-pulse { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) { .poster-skeleton::after { animation: none; } }

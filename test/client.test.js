@@ -26,7 +26,7 @@ test('the show repository reads public rows and inserts normalized admin edits',
   const client = {from(table) {
     assert.equal(table,'shows');
     return {
-      select(fields) { assert.equal(fields,'*'); return {order(column,options) { assert.equal(column,'created_at'); assert.equal(options.ascending,false); return {order(second) {assert.equal(second,'id'); return {range:async(start,end)=> {assert.equal(start,0); assert.equal(end,99); return {data:[record],error:null};}}; }}; }}; },
+      select(fields) { assert.equal(fields,'*'); return {order(column,options) { assert.equal(column,'created_at'); assert.equal(options.ascending,false); return {order(second) {assert.equal(second,'id'); return {range:async(start,end)=> {assert.equal(start,0); assert.equal(end,499); return {data:[record],error:null};}}; }}; }}; },
       insert(value) { saved=value; return {select(fields) { assert.equal(fields,'id'); return {single:async()=>({data:{id:record.id},error:null})}; }}; },
     };
   }};

@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
-import {existsSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdirSync,readFileSync,readdirSync,writeFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {createServer} from 'node:http';
 import serverless,{inflate} from '@sparticuz/chromium';
 import {setupLambdaEnvironment} from '../node_modules/@sparticuz/chromium/build/helper.js';
 import {chromium} from 'playwright-core';
 import {PNG} from 'pngjs';
 import {checkPublishedTitles} from './qa/published-titles.mjs';
+import {checkDetailReranking} from './qa/detail-reranking.mjs';
+import {fallbackAsset} from './qa/fallback-files.mjs';
 const mode=process.argv[2]||'check',fallback=process.env.WATCHLIST_QA_FALLBACK==='1';
 const directory=process.env.WATCHLIST_QA_OUTPUT||`qa/mobile/results/${fallback ? 'fallback' : 'build'}`;
 assert.ok(['baseline','check'].includes(mode),'Use baseline or check mode.');
@@ -22,10 +25,26 @@ const fallbackFiles=new Map([
  ['/watchlist/pages-fallback/app.js',['pages-fallback/app.js','text/javascript']],
  ['/watchlist/pages-fallback/app.css',['pages-fallback/app.css','text/css']],
 ]);
+// A preserved pre-edit bundle can be recaptured with improved paint readiness,
+// without changing app source or overwriting the original baseline directory.
+let baselineHtml,baselineVersion;
+if(process.env.WATCHLIST_QA_BASELINE_ASSETS){
+ assert.ok(fallback&&mode==='baseline','Preserved assets are only valid for raw baseline capture.');
+ const source=process.env.WATCHLIST_QA_BASELINE_ASSETS,names=readdirSync(source);
+ const js=names.filter(name=>name.endsWith('.js')),css=names.filter(name=>name.endsWith('.css'));
+ assert.equal(js.length,1);assert.equal(css.length,1);
+ baselineVersion=createHash('sha256').update(readFileSync(`${source}/${js[0]}`)).update(readFileSync(`${source}/${css[0]}`)).digest('hex').slice(0,12);
+ baselineHtml=readFileSync('index.html','utf8').replace(/data-pages-fallback-version="[^"]+"/,`data-pages-fallback-version="${baselineVersion}"`);
+ fallbackFiles.set('/watchlist/pages-fallback/app.js',[`${source}/${js[0]}`,'text/javascript']);
+ fallbackFiles.set('/watchlist/pages-fallback/app.css',[`${source}/${css[0]}`,'text/css']);
+}
 const fallbackServer=fallback ? createServer((request,response)=>{
- const file=fallbackFiles.get(new URL(request.url,'http://localhost').pathname);
+ const pathname=new URL(request.url,'http://localhost').pathname;
+ const extra=fallbackAsset(pathname);
+ if(request.method==='GET'&&extra){response.writeHead(200,{'content-type':extra.type,'cache-control':'no-store'});response.end(extra.body);return;}
+ const file=fallbackFiles.get(pathname);
  if(request.method!=='GET'||!file){response.writeHead(404);response.end('Not found');return;}
- response.writeHead(200,{'content-type':file[1],'cache-control':'no-store'});response.end(readFileSync(file[0]));
+ response.writeHead(200,{'content-type':file[1],'cache-control':'no-store'});response.end(file[0]==='index.html'&&baselineHtml?baselineHtml:readFileSync(file[0]));
 }) : null;
 if(fallbackServer)await new Promise(resolve=>fallbackServer.listen(0,'0.0.0.0',resolve));
 const base=fallbackServer ? `http://127.0.0.1:${fallbackServer.address().port}/watchlist/` : process.env.WATCHLIST_QA_URL||'http://127.0.0.1:5173/watchlist/';
@@ -36,6 +55,7 @@ const fixture=Array.from({length:7},(_,i)=>({id:`00000000-0000-4000-8000-${Strin
 const errors=[],externalWrites=[],focusWarnings=[];
 async function contextFor(width,height=900,options={},rows=fixture){
  const context=await browser.newContext({viewport:{width,height},reducedMotion:'reduce',...options});
+ await context.routeWebSocket('**',socket=>socket.close());
  context.on('page',page=>{
   page.on('pageerror',error=>errors.push(error.message));
   page.on('console',message=>{if(/Blocked aria-hidden|Blocked.*inert/i.test(message.text()))focusWarnings.push(message.text());});
@@ -46,6 +66,9 @@ async function contextFor(width,height=900,options={},rows=fixture){
    if(/\/pages-fallback\/app\.(js|css)$/.test(url.pathname))fallbackResources.add(url.pathname);
    if(url.pathname.endsWith('watchlist-config.json'))return route.fulfill({contentType:'application/json',body:JSON.stringify({supabaseUrl:'https://mobile-test.supabase.co',supabaseAnonKey:'public-test-key',tmdbApiKey:'public-test-key'})});
    return route.continue();
+  }
+  if(url.hostname==='mobile-test.supabase.co'&&url.pathname==='/rest/v1/bundled_title_categories'){
+   assert.equal(request.method(),'GET');return route.fulfill({contentType:'application/json',body:'[]'});
   }
   if(url.hostname==='mobile-test.supabase.co'&&url.pathname==='/rest/v1/shows'){
    assert.equal(request.method(),'GET');const offset=Number(url.searchParams.get('offset')||0),limit=Number(url.searchParams.get('limit')||100);
@@ -61,17 +84,31 @@ async function contextFor(width,height=900,options={},rows=fixture){
 async function ready(page,tab='Anime'){
  await page.goto(`${base}?tab=${encodeURIComponent(tab)}`);await page.locator('.card').first().waitFor();
  await page.waitForFunction(()=>document.querySelector('.tabs button:last-child')?.textContent==='Anime7');
- await page.evaluate(()=>document.fonts.ready);await page.waitForFunction(()=>[...document.images].every(image=>image.complete));
+ await page.evaluate(()=>document.fonts.ready);
+ // Exercise real lazy loading before a settled full-page design comparison.
+ await page.evaluate(async()=>{for(let y=0;y<document.documentElement.scrollHeight;y+=Math.max(150,innerHeight-100)){scrollTo({top:y,behavior:'instant'});await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));}scrollTo({top:0,behavior:'instant'});});
+ await page.waitForFunction(()=>[...document.images].every(image=>image.complete));
  await page.waitForFunction(()=>document.querySelectorAll('.poster-wrap[data-poster-state=loading]').length===0);
  await page.waitForFunction(()=>getComputedStyle(document.querySelector('.poster-wrap')).aspectRatio==='2 / 3');
  await page.evaluate(()=>Promise.all(document.getAnimations().map(animation=>animation.finished.catch(()=>{}))));
+ // Saved rows and bundled-category overrides are independent initial requests.
+ // Let both loads and the following paint settle before comparing text pixels.
+ await page.waitForLoadState('networkidle');
+ await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
 }
 const selectors=['.sidebar','.brand','.side-label','.side-nav button','.side-sections button','.side-bottom','.topbar','.topbar>div','.main-inner','.intro','.intro h1','.intro-copy>p','.intro-aside','.library-heading','.tabs-row','.tabs','.tabs button','.collection-total','.toolbar','.filter-pills button','.search','.group-heading','.poster-grid','.card','.poster-link','.poster-wrap','.card-title','.card-meta','.card-note','.card-rating','.anime-meta','footer'];
 async function desktopMetrics(page){return page.evaluate(selectors=>{
  const properties=['display','position','margin','padding','gap','gridTemplateColumns','color','backgroundColor','backgroundImage','border','borderRadius','fontFamily','fontSize','fontWeight','lineHeight','letterSpacing','boxShadow','transform','overflow','whiteSpace'];
  return Object.fromEntries(selectors.map(selector=>[selector,[...document.querySelectorAll(selector)].map(element=>{
   const rect=element.getBoundingClientRect(),style=getComputedStyle(element);
-  return {rect:Object.fromEntries(['x','y','width','height'].map(key=>[key,Math.round(rect[key]*1000)/1000])),style:Object.fromEntries(properties.map(key=>[key,style[key]]))};
+  const sampled=Object.fromEntries(properties.map(key=>[key,style[key]]));
+  // Chromium's legacy CSSOM reports auto margins as 0 for the old eager
+  // bundle and as used pixels for split bundles, despite identical rects and
+  // identical computed auto values. Typed OM compares those keywords exactly;
+  // used positioning is independently checked by every element rect above.
+  const margins=['margin-top','margin-right','margin-bottom','margin-left'].map(key=>element.computedStyleMap().get(key).toString());
+  if(margins.includes('auto'))sampled.margin=margins.join(' ');
+  return {rect:Object.fromEntries(['x','y','width','height'].map(key=>[key,Math.round(rect[key]*1000)/1000])),style:sampled};
  })]));
 },selectors);}
 async function mobileMetrics(page){return page.evaluate(()=>{
@@ -211,9 +248,10 @@ try{
   }
   output.navigation={closedSidebarUnmounted:true,lateLegacyStylesCannotRevealSidebar:true,fullWidthWithoutContentShift:true,slideAnimation:true,reducedMotion:true,focusTrap:true,escapeCloses:true,backdropCloses:true,closeButton:true,selectionCloses:true,bodyScrollRestored:true,resizeRestoresDesktop:true,shortLandscapeMenuScrolls:true};
   output.publishedTitles=await checkPublishedTitles({browser,base,directory,pixel});
+  output.detailReranking=await checkDetailReranking({browser,base,directory,pixel});
  }
  assert.deepEqual(errors,[]);assert.deepEqual(externalWrites,[]);assert.deepEqual(focusWarnings,[]);
  if(fallback)assert.equal(fallbackResources.size,2,'the raw Pages path must load both snapshot files through the fallback loader');
- const report={PASS:true,mode,deployment:fallback ? 'branch-source fallback' : 'Vite build',...output,pageErrors:errors,focusWarnings,productionWrites:externalWrites.length};
+ const report={PASS:true,mode,deployment:fallback ? 'branch-source fallback' : 'Vite build',...(baselineVersion?{baselineVersion}:{}),...output,pageErrors:errors,focusWarnings,productionWrites:externalWrites.length};
  writeFileSync(`${directory}/${fallback ? 'fallback' : 'build'}-${mode}-report.json`,JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report,null,2));
 }finally{await browser.close();if(fallbackServer)await new Promise(resolve=>fallbackServer.close(resolve));}
