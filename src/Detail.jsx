@@ -90,7 +90,7 @@ export default function Detail() {
   const ratingLoading = ['loading','pending'].includes(metadataState) && !hasRating;
   const descriptionLoading = metadataState === 'loading' && !detail?.description;
   return <div className="detail-page">
-    <header className="detail-header"><a className="detail-brand" href={links.home}><span><Bookmark size={17} strokeWidth={1.5} fill="none"/></span><div>the watchlist<b>.</b><small>A PERSONAL COLLECTION</small></div></a><div className="detail-header-right"><span>CURATED WITH CARE</span><i>✳</i></div></header>
+    <header className="detail-header"><a className="detail-brand" href={links.home}><span><Bookmark size={24} strokeWidth={1.5} fill="none"/></span><div>the watchlist<b>.</b><small>A PERSONAL COLLECTION</small></div></a><div className="detail-header-right"><span>CURATED WITH CARE</span><i>✳</i></div></header>
     <main className="detail-main">
       <a className="detail-back" href={back}><ArrowLeft size={15}/> Back to the collection</a>
       {entryState === 'loading' ? <div className="detail-message" role="status">Finding your story…</div> : entryState !== 'ready' ? <div className="detail-message"><h1>{entryState === 'missing' ? 'Story not found.' : 'Couldn’t load this story.'}</h1><p>{entryState === 'missing' ? 'This title may not be part of the collection.' : 'Please check your connection and try again.'}</p>{entryState === 'error' && <button onClick={()=>setRetry(x=>x+1)}>Try again</button>}</div> : <>
