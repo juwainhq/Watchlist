@@ -51,9 +51,18 @@ export async function checkPerformance({browser,base,directory,pixel}) {
     let releaseImages;state.holdImages=new Promise(resolve=>{releaseImages=resolve;});
     const page=await context.newPage();await page.goto(`${base}?tab=Anime`);
     await page.waitForFunction(()=>document.querySelectorAll('.card').length===30);
+    const frame=page.locator('.poster-wrap').first(),initialBox=await frame.boundingBox();
+    const initialPosterRequests=images.length;
+    // The requested genre row can put the first grid just below this fixture's
+    // 900px fold. Those posters MUST stay deferred; reveal only the first row
+    // before checking skeletons/images rather than assuming the old position.
+    if(initialBox.y>=900){
+      assert.equal(initialPosterRequests,0,'posters below the fold must not request artwork');
+      await frame.evaluate(element=>scrollTo({top:scrollY+element.getBoundingClientRect().top-innerHeight+80,behavior:'instant'}));
+    }
     await page.locator('.poster-image').first().waitFor();await firstImage;
     assert.equal(await page.locator('.tabs [aria-selected=true]').textContent(),'Anime420');
-    const frame=page.locator('.poster-wrap').first(),before=await frame.boundingBox();
+    const before=await frame.boundingBox();
     assert.equal(await frame.locator('.poster-skeleton').count(),1);
     assert.equal(await frame.locator('.poster-skeleton').evaluate(element=>getComputedStyle(element).backgroundColor),'rgb(48, 50, 49)');
     assert.equal(await frame.locator('img').getAttribute('loading'),'lazy');
@@ -110,6 +119,6 @@ export async function checkPerformance({browser,base,directory,pixel}) {
     assert.equal(await mobile.locator('.poster-grid').first().evaluate(element=>getComputedStyle(element).gridTemplateColumns.split(' ').length),2);
     const blocked=await contextFor(390,{blockedStorage:true});contexts.push(blocked);const noStorage=await blocked.newPage();await noStorage.goto(`${base}?tab=Anime`);await noStorage.waitForFunction(()=>document.querySelectorAll('.card').length===30);
     assert.deepEqual(errors,[]);assert.deepEqual(writes,[]);
-    return {fixtureTitles:420,initialCards:30,scrollBatchSize:30,additionalBatches:batches,allTitlesReachable:true,coldPosterRequests,coldFullCollectionRequests:coldFullReads,warmFullCollectionRequests:0,warmLightIndexRequests:warmReads.length,cachedFirstPaintBeforeNetwork:true,cachedDataSurvivesOutageAndRecovers:true,greySkeletonWithoutLayoutShift:true,searchAndFiltersIncludeUnloaded:true,surpriseUsesWholeCollection:true,deepLinksStartAtTargetWith30Cards:true,categoryAndDeletionCacheRevalidation:true,adminAndDetailChunksDeferred:true,mobileLayoutUnchanged:true,blockedStorageWorks:true,productionWrites:0};
+    return {fixtureTitles:420,initialCards:30,scrollBatchSize:30,additionalBatches:batches,allTitlesReachable:true,coldPosterRequests:initialPosterRequests,firstVisiblePosterRequests:coldPosterRequests,postersBelowFoldStayDeferred:true,coldFullCollectionRequests:coldFullReads,warmFullCollectionRequests:0,warmLightIndexRequests:warmReads.length,cachedFirstPaintBeforeNetwork:true,cachedDataSurvivesOutageAndRecovers:true,greySkeletonWithoutLayoutShift:true,searchAndFiltersIncludeUnloaded:true,surpriseUsesWholeCollection:true,deepLinksStartAtTargetWith30Cards:true,categoryAndDeletionCacheRevalidation:true,adminAndDetailChunksDeferred:true,mobileLayoutUnchanged:true,blockedStorageWorks:true,productionWrites:0};
   }finally{for(const context of contexts)await context.close();}
 }

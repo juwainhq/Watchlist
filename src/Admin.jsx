@@ -9,8 +9,7 @@ import {contentTypes, ratingSource} from './contentTypes.js';
 import {groupForMalScore, watchStatuses} from './anime.js';
 import MalImport from './MalImport';
 import PublishedTitles from './PublishedTitles';
-
-const empty = {title:'', type:'TV Shows', group:'Favorites', year:'', genre:'', description:'', poster:'', rating:'', note:'', malId:'', malScore:'', watchStatus:''};
+import {newTitleDraft} from './adminDraft.js';
 
 export default function Admin() {
   const [session, setSession] = useState(null);
@@ -19,7 +18,9 @@ export default function Admin() {
   const [error, setError] = useState('');
   const [pending, setPending] = useState('');
   const busy = Boolean(pending);
-  const [form, setForm] = useState(empty);
+  const [form, setForm] = useState(newTitleDraft);
+  const [draftVersion, setDraftVersion] = useState(0);
+  const searchRequest = useRef(null), entryRequest = useRef(null);
   const [query, setQuery] = useState('');
   const [lookupSource, setLookupSource] = useState('tmdb');
   const sourceName = lookupSource === 'anilist' ? 'AniList' : 'TMDB';
@@ -40,7 +41,10 @@ export default function Admin() {
   const alive = useRef(true);
   const signedIn = useRef(false);
   signedIn.current = session?.status === 'signed-in';
-  useEffect(() => {alive.current = true; return () => {alive.current = false;};}, []);
+  useEffect(() => {
+    alive.current = true;
+    return () => {alive.current = false;searchRequest.current?.abort();entryRequest.current?.controller?.abort();entryRequest.current = null;};
+  }, []);
 
   useEffect(() => observeAdmin(setSession), []);
   useEffect(() => { if (published) confirmationRef.current?.focus(); }, [published]);
@@ -59,8 +63,10 @@ export default function Admin() {
     setResults([]);
     if (session?.status !== 'signed-in' || query.trim().length < 2) { setSearchState('idle'); return; }
     const controller = new AbortController();
+    searchRequest.current = controller;
     setSearchState('waiting');
     const timer = setTimeout(async () => {
+      if (controller.signal.aborted) return;
       setSearchState('loading');
       try {
         const data = await (lookupSource === 'anilist' ? searchAnime : searchTitles)(query.trim(), controller.signal);
@@ -69,9 +75,20 @@ export default function Admin() {
         if (!controller.signal.aborted) { setLookupError(e.message); setSearchState('error'); }
       }
     }, 400);
-    return () => { clearTimeout(timer); controller.abort(); };
+    return () => {clearTimeout(timer);controller.abort();if(searchRequest.current === controller)searchRequest.current = null;};
   }, [query, lookupSource, session?.status, revision]);
 
+  function resetEntryDraft() {
+    // Clear lookup state synchronously, even if query/source already have their
+    // default values. Aborted late responses cannot refill this fresh entry.
+    searchRequest.current?.abort();
+    entryRequest.current?.controller?.abort();
+    setForm(newTitleDraft());setQuery('');setResults([]);setSearchState('idle');
+    setLookupSource('tmdb');setLookupError('');setMessage('');setError('');
+    // Fresh DOM controls also discard the previous entry's native input state.
+    // The saved-title confirmation lives outside this keyed form/lookup area.
+    setDraftVersion(value=>value+1);
+  }
   const change = (key, value) => setForm(previous => ({...previous,[key]:value}));
   function changeType(type) {
     setLookupSource(type === 'Anime' ? 'anilist' : 'tmdb'); setQuery(''); setResults([]);
@@ -84,21 +101,27 @@ export default function Admin() {
   }
   async function logout() {
     try {
-      await supabaseLogout(); setForm(empty); setQuery(''); setLookupSource('tmdb'); setMessage(''); setError('');
+      await supabaseLogout();resetEntryDraft();
       setPublished(null); setDeleteMessage(''); setDeleteError('');
     } catch { setError('Could not sign out. Please try again.'); }
   }
   async function selectResult(result) {
-    if (busy) return;
+    if (busy || entryRequest.current) return;
+    const operation = {kind:'lookup',controller:new AbortController()};
+    entryRequest.current = operation;
+    const current = () => alive.current && signedIn.current && entryRequest.current === operation && !operation.controller.signal.aborted;
     setPending('lookup'); setLookupError(''); setError(''); setMessage(''); setPublished(null);
     try {
       const anime = result.kind === 'anime';
       const source = anime ? 'AniList' : 'TMDB';
-      const details = await (anime ? animeDetails(result.id) : titleDetails(result.id, result.kind));
+      const details = await (anime ? animeDetails(result.id,operation.controller.signal) : titleDetails(result.id,result.kind,operation.controller.signal));
+      if (!current()) return;
       setForm(previous => ({...previous,malId:'',malScore:'',watchStatus:'',...details}));
       setQuery(''); setResults([]);
       setMessage(details.poster ? `Details imported from ${source}. Review and edit anything before publishing.` : `Details imported. ${source} has no poster for this title; you can add an image URL below.`);
-    } catch(e) { setLookupError(e.message); } finally { setPending(''); }
+    } catch(e) {if(current())setLookupError(e.message);} finally {
+      if(entryRequest.current === operation){entryRequest.current = null;if(alive.current)setPending(value=>value === 'lookup' ? '' : value);}
+    }
   }
   async function remove(item) {
     if (busy || deletingId || !window.confirm(`Delete “${item.title}” from your collection? This cannot be undone.`)) return;
@@ -112,15 +135,27 @@ export default function Admin() {
     } catch(e) { setDeleteError(e.message || 'Could not delete this title. Please try again.'); } finally { setDeletingId(null); }
   }
   async function save(e) {
-    e.preventDefault(); setPending('publish'); setError(''); setMessage(''); setPublished(null);
+    e.preventDefault();
+    // React's disabled render alone cannot stop two submit events in the same
+    // frame, or a queued submit racing a selected metadata request.
+    if (busy || entryRequest.current) return;
+    const operation = {kind:'publish'};
+    entryRequest.current = operation;
+    setPending('publish');setError('');setMessage('');setPublished(null);
     // Keep the submitted destination, not the reset form's default values.
     const submitted = {...form, title:form.title.trim()};
     try {
       const result = await publishTitle(submitted);
-      setForm(empty); setQuery(''); setLookupSource('tmdb');
-      setPublished({id:result.id, title:submitted.title, type:submitted.type, group:submitted.group});
+      if (!alive.current || !signedIn.current || entryRequest.current !== operation) return;
+      const confirmation = {id:result.id,title:submitted.title,type:submitted.type,group:submitted.group};
+      resetEntryDraft();
+      setPublished(confirmation);
       setCollectionRevision(x => x + 1);
-    } catch(e) { setError((e.code === '42501' || e.code === 'PGRST301') ? 'Publishing was denied. Check your admin access and Supabase policies.' : e.message); } finally { setPending(''); }
+    } catch(e) {
+      if(alive.current && entryRequest.current === operation)setError((e.code === '42501' || e.code === 'PGRST301') ? 'Publishing was denied. Check your admin access and Supabase policies.' : e.message);
+    } finally {
+      if(entryRequest.current === operation){entryRequest.current = null;if(alive.current)setPending(value=>value === 'publish' ? '' : value);}
+    }
   }
 
   function importFinished(result) {
@@ -132,7 +167,7 @@ export default function Admin() {
     });
     // Only the database-only phase locks publishing/deleting/sign-out. AniList
     // enrichment is independent and can run while the admin uses the form.
-    setPending('');
+    setPending(value=>value === 'mal' ? '' : value);
     setCollectionRevision(value=>value+1);
   }
   function mergeEnriched(records) {
@@ -159,7 +194,7 @@ export default function Admin() {
       </div>}
       <MalImport disabled={busy || Boolean(deletingId)} titlesReady={!titlesLoading && !titlesError} titles={titles} onStart={()=>{setPending('mal');setPublished(null);setMessage('');}} onFinish={importFinished} onEnriched={mergeEnriched} onDetailsFinished={detailsFinished}/>
       <div className="admin-layout"><div className="admin-form-column">
-        <section className="admin-panel lookup-panel"><div className="panel-label"><span>01</span><div><h2>Find your title</h2><p>Search movies, TV shows, K-dramas or anime to fill in the details.</p></div><Sparkles size={18}/></div>
+        <section key={`lookup-${draftVersion}`} className="admin-panel lookup-panel"><div className="panel-label"><span>01</span><div><h2>Find your title</h2><p>Search movies, TV shows, K-dramas or anime to fill in the details.</p></div><Sparkles size={18}/></div>
           <div className="lookup-sources" role="group" aria-label="Metadata source"><button type="button" aria-pressed={lookupSource === 'tmdb'} disabled={busy} onClick={()=>{setLookupSource('tmdb');setQuery('');setResults([]);}}>Movies &amp; TV · TMDB</button><button type="button" aria-pressed={lookupSource === 'anilist'} disabled={busy} onClick={()=>{setLookupSource('anilist');setQuery('');setResults([]);}}>Anime · AniList</button></div>
           <label className="field-label search-label">Search by title<div className="admin-search"><Search size={17}/><input type="search" value={query} disabled={busy} onChange={e=>setQuery(e.target.value)} maxLength={200} placeholder={lookupSource === 'anilist' ? 'e.g. Cowboy Bebop (1998)' : 'e.g. Pay it Forward (2000)'} autoComplete="off" aria-describedby="metadata-help"/>{(searchState === 'waiting' || searchState === 'loading') && <LoaderCircle className="spin" size={16} aria-label={`Searching ${sourceName}`}/>}</div></label>
           {pending === 'lookup' && <p className="lookup-status" role="status"><LoaderCircle className="spin" size={14}/> Importing details from {sourceName}…</p>}
@@ -168,7 +203,7 @@ export default function Admin() {
           {lookupSource === 'tmdb' && !session.config?.tmdbApiKey && <div className="admin-alert">TMDB isn’t configured yet. Add a browser API key to <code>watchlist-config.json</code>, or enter details manually.</div>}
           <div className="lookup-hint" id="metadata-help">Powered by {sourceName}{lookupSource === 'anilist' && ' · Public anime metadata, no login or API key needed'} <span>·</span> Searches as you type. Select a match to import its details.</div>
         </section>
-        <form onSubmit={save}><section className="admin-panel details-panel"><div className="panel-label"><span>02</span><div><h2>Make it yours</h2><p>Everything is editable before you publish.</p></div></div>
+        <form key={`entry-${draftVersion}`} onSubmit={save} autoComplete="off"><section className="admin-panel details-panel"><div className="panel-label"><span>02</span><div><h2>Make it yours</h2><p>Everything is editable before you publish.</p></div></div>
           <fieldset disabled={busy} className="form-fields">
           <div className="my-take-field"><label htmlFor="my-take" className="my-take-label"><Heart size={19} aria-hidden="true"/> My Take</label><p id="my-take-help">Your personal rating — separate from the {ratingSource(form)} community score. Choose the section this title belongs in.</p>
             <select id="my-take" name="group" className="my-take-select" required value={form.group} onChange={e=>change('group',e.target.value)} aria-describedby="my-take-help my-take-destination">{myTakeOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>

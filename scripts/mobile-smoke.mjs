@@ -8,8 +8,13 @@ import {chromium} from 'playwright-core';
 import {PNG} from 'pngjs';
 import {checkPublishedTitles} from './qa/published-titles.mjs';
 import {checkDetailReranking} from './qa/detail-reranking.mjs';
+import {checkCardReranking} from './qa/card-reranking.mjs';
+import {checkAdminPublish} from './qa/admin-publish.mjs';
+import {checkGenreFilters} from './qa/genres.mjs';
 import {fallbackAsset} from './qa/fallback-files.mjs';
 const mode=process.argv[2]||'check',fallback=process.env.WATCHLIST_QA_FALLBACK==='1';
+const hideGenreRow=process.env.WATCHLIST_QA_HIDE_GENRE_ROW==='1';
+assert.ok(!hideGenreRow||mode==='check','Only pre-genre check comparisons may exclude the approved new genre row.');
 const directory=process.env.WATCHLIST_QA_OUTPUT||`qa/mobile/results/${fallback ? 'fallback' : 'build'}`;
 assert.ok(['baseline','check'].includes(mode),'Use baseline or check mode.');
 mkdirSync(directory,{recursive:true});
@@ -82,7 +87,11 @@ async function contextFor(width,height=900,options={},rows=fixture){
  return context;
 }
 async function ready(page,tab='Anime'){
- await page.goto(`${base}?tab=${encodeURIComponent(tab)}`);await page.locator('.card').first().waitFor();
+ await page.goto(`${base}?tab=${encodeURIComponent(tab)}`);
+ // Explicitly exclude only the requested new row when comparing historical
+ // pre-genre captures. Separate feature scenarios below always keep it visible.
+ if(hideGenreRow)await page.addStyleTag({content:'.genre-filter { display: none !important; }'});
+ await page.locator('.card').first().waitFor();
  await page.waitForFunction(()=>document.querySelector('.tabs button:last-child')?.textContent==='Anime7');
  await page.evaluate(()=>document.fonts.ready);
  // Exercise real lazy loading before a settled full-page design comparison.
@@ -120,7 +129,7 @@ async function assertCardTextFits(page,label){
  assert.deepEqual(cuts,[],`card text clips: ${label}`);
 }
 const desktopWidths=process.env.WATCHLIST_QA_DESKTOP_WIDTHS?.split(',').map(Number)||[801,1024,1280,1440,1920],mobileWidths=[320,360,375,390,430,560,600,680,768,800];
-const output={};
+const output=hideGenreRow?{approvedVisualExclusions:['new genre-filter row; tested visibly in dedicated genre scenarios']}:{};
 try{
  const desktop=[];
  for(const width of desktopWidths){
@@ -249,6 +258,9 @@ try{
   output.navigation={closedSidebarUnmounted:true,lateLegacyStylesCannotRevealSidebar:true,fullWidthWithoutContentShift:true,slideAnimation:true,reducedMotion:true,focusTrap:true,escapeCloses:true,backdropCloses:true,closeButton:true,selectionCloses:true,bodyScrollRestored:true,resizeRestoresDesktop:true,shortLandscapeMenuScrolls:true};
   output.publishedTitles=await checkPublishedTitles({browser,base,directory,pixel});
   output.detailReranking=await checkDetailReranking({browser,base,directory,pixel});
+  output.cardReranking=await checkCardReranking({browser,base,directory,pixel});
+  output.adminPublish=await checkAdminPublish({browser,base,directory,pixel});
+  output.genres=await checkGenreFilters({browser,base,directory,pixel});
  }
  assert.deepEqual(errors,[]);assert.deepEqual(externalWrites,[]);assert.deepEqual(focusWarnings,[]);
  if(fallback)assert.equal(fallbackResources.size,2,'the raw Pages path must load both snapshot files through the fallback loader');

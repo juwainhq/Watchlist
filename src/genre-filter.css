@@ -1,0 +1,17 @@
+/* Only the requested genre row; existing category controls/grid stay intact. */
+.genre-filter { min-width: 0; max-width: 100%; margin: -15px 0 30px; }
+.genre-filter-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; margin-bottom: 7px; }
+.genre-filter-heading > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 7px 12px; }
+.genre-filter-heading span:first-child { font-size: 9px; font-weight: 700; letter-spacing: 1.3px; color: #b7c68c; }
+.genre-filter-heading #genre-filter-help { font-size: 10px; color: #818a76; }
+.genre-filter-heading p { margin: 0; color: #929b84; font-size: 10px; }
+.genre-tags { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 4px 3px 7px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; scrollbar-color: #515c43 transparent; }
+.genre-tags button { flex: 0 0 auto; max-width: min(260px, 70vw); min-height: 34px; padding: 7px 14px; border: 1px solid #3d4535; border-radius: 999px; background: transparent; color: #a5ad99; font: 11px 'Inter', sans-serif; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; cursor: pointer; }
+.genre-tags button:hover { border-color: #82965f; color: #dbe7c4; }
+.genre-tags button[aria-pressed="true"] { border-color: #a6bc79; background: #34412a; color: #e1eccd; }
+.genre-tags button:focus-visible { outline: 2px solid #d0df93; outline-offset: 2px; }
+.genre-filter-empty { color: #818a76; font-size: 10px; white-space: nowrap; }
+@media (max-width: 800px) {
+  .genre-tags button { min-height: 44px; }
+  .genre-filter { margin-bottom: 26px; }
+}

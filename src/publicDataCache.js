@@ -1,14 +1,16 @@
 import {contentTypes} from './contentTypes.js';
 import {sections} from './seed.js';
 import {isTitleId} from './categoryChanges.js';
+import {creationTime} from './titleDates.js';
 
 export const PUBLIC_CACHE_TTL = 5 * 60 * 1000;
 export const PUBLIC_CACHE_MAX_AGE = 24 * 60 * 60 * 1000;
 const textLimits={poster:1000,description:5000,genre:1000,year:20,note:1000,watchStatus:40};
-const allowed = new Set(['id','title','type','group','poster','description','genre','rating','year','note','malId','malScore','watchStatus','metadataState']);
+const allowed = new Set(['id','title','type','group','poster','description','genre','rating','year','note','malId','malScore','watchStatus','metadataState','createdAt']);
 function publicItems(value) {
   return Array.isArray(value) && value.length <= 10000 && value.every(item=>
     item && typeof item.title === 'string' && item.title.length<=200 && contentTypes.includes(item.type) && sections.includes(item.group)
+    && (item.createdAt == null || creationTime(item.createdAt)!==null)
     && (item.id == null || isTitleId(item.id)) && Object.keys(item).every(key=>allowed.has(key))
     && Object.entries(textLimits).every(([key,max])=>item[key] == null || typeof item[key] === 'string' && item[key].length<=max)
     && (item.rating == null || Number.isFinite(item.rating) && item.rating>=0 && item.rating<=10)

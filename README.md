@@ -28,7 +28,75 @@ In Admin, **Search by title** searches automatically after a short pause (at lea
 
 At the top of **Make it yours**, the highlighted **My Take** dropdown offers exactly **Favorite**, **Liked**, **Decent**, and **Disliked**. This personal rating is separate from the numeric TMDB score; Favorite maps to the public **Favorites** section. The form shows the selected content type and destination before publishing. After a successful save, a visible confirmation names the submitted title and destination (for example, **Psych has been added to TV Shows → Favorites.**) and links directly to that public section. Public sections have prominent **Favorites**, **Liked**, **Decent**, and **Disliked** headings under each content-type tab.
 
-The **Your published titles** panel lists saved Supabase records in **A–Z order** and refreshes after publishing or MAL import. Its separate **Search published titles** field searches saved title names locally (case/accent-insensitive), without calling TMDB/AniList or changing your add-title draft. Content-type buttons (**TV Shows, K-Dramas, Movies, Anime**) and category buttons (**Favorites, Liked, Decent, Disliked**) combine with the search; **All types**, **All categories**, and **Reset filters** let you widen the results again. A live result count and clear empty state show what is being displayed. Each card has a **Delete** button with a confirmation prompt. The card is removed only after Supabase confirms the deletion; existing admin-only RLS policies apply. The original bundled titles are stored in `src/seed.js`/`src/data.js`, not Supabase, and are unchanged by this panel.
+After a confirmed **Publish to site**, the add-title form and poster preview
+reset completely: title, year, description, genre, rating, poster URL, note and
+Anime/MAL fields are cleared; content type returns to **TV Shows**, My Take to
+**Favorite**, and metadata source to **TMDB**. The provider search box, results,
+loading state and lookup errors are cleared too. The success confirmation keeps
+the title and destination that were actually submitted, even while you start
+the next entry. No page refresh is needed.
+
+Each manual publication inserts a new record rather than updating the previous
+entry. Repeated submits and overlapping detail imports are blocked, and late
+lookup responses cannot refill a reset draft. A failed or unconfirmed save
+preserves the draft instead of clearing it. If the response is unconfirmed,
+check **Your published titles** before retrying, since the write may have arrived.
+
+At the top of **Your published titles**, **Recently Added** shows the last **10** saved titles across all content types, newest first by the database's `created_at` timestamp. Each card has its poster thumbnail, title, type, category, date added and a **Delete** button. It refreshes after publishing/importing and deleting; deleting a recent title removes it from both lists only after confirmation, then fills the open slot with the next newest title. Re-ranking or metadata recovery never makes an old title look newly added. Missing/invalid dates sort last and are labeled unavailable, rather than guessed. Recent additions stay visible independently of the management list's search/type/category filters.
+
+Below that section, the full published list keeps its **A–Z order** and refreshes after publishing or MAL import. Its separate **Search published titles** field searches saved title names locally (case/accent-insensitive), without calling TMDB/AniList or changing your add-title draft. Content-type buttons (**TV Shows, K-Dramas, Movies, Anime**) and category buttons (**Favorites, Liked, Decent, Disliked**) combine with the search; **All types**, **All categories**, and **Reset filters** let you widen the results again. A live result count and clear empty state show what is being displayed. Each card has a **Delete** button with a confirmation prompt. The card is removed only after Supabase confirms the deletion; existing admin-only RLS policies apply. The original bundled titles are stored in `src/seed.js`/`src/data.js`, not Supabase, and are unchanged by this panel.
+
+## Filter the collection by genre
+
+Each homepage tab (**TV Shows, K-Dramas, Movies, Anime**) has a horizontally
+scrollable row of genre tags. The options come from that tab's actual saved and
+bundled titles, not a fixed list. Genres are deduplicated and sorted A–Z; common
+manual-entry separators work alongside the providers' middle-dot format.
+
+Select multiple tags to match **any selected genre**: Comedy + Romance shows
+titles with Comedy **or** Romance. Genre selection combines with the existing
+category filter and title search, so **Liked + Drama + a title search** applies
+all three constraints. The genre row's **All** button clears only genres, leaving
+the category/search intact. Switching content tabs starts with all genres; the
+empty-state **Clear filters** button resets all three filters.
+
+Filtering and result counts use the complete dataset, including Anime titles
+not yet rendered in its 30-card batches. Tags remain available when other
+filters have no matches; titles without genre metadata appear under **All**.
+Filters are local and do not trigger metadata searches or additional database
+requests. Cached data supplies tags immediately, with live genre changes checked
+by the existing lightweight collection refresh. If a genre disappears from a
+tab, its selection is removed rather than leaving an invisible filter. Public
+posters, card re-ranking, detail links and normal incremental loading are kept.
+
+## Quick re-ranking on homepage cards
+
+Sign in through **Admin** with an authorized `watchlist_admins` account, then
+return to the homepage. Each poster card has a small pencil button. Click, tap,
+or focus it with the keyboard to open the category dropdown: **Favorite,
+Liked, Decent, Disliked**. Poster and title links still open details normally.
+Visitors and signed-in non-admins see no card editor or added card styling.
+Controls appear only after admin membership and the relevant live collection
+read are verified, never from cached data alone; signing out or changing
+accounts hides them.
+
+Selecting a different category starts the Supabase save immediately, without a
+Save button or detail-page visit. Controls are disabled during the request.
+After a matching database response confirms the change, the card moves to its
+new section; the page does not navigate or clear the current search/filter.
+A persistent homepage message shows saving, success, or an unconfirmed/failed
+save with **Retry category save**, even when the move removes the last card
+from the filtered view. **Show Favorites/Liked/Decent/Disliked** is an optional
+explicit action that clears search/genre filters, selects the destination, and
+scrolls there.
+An unconfirmed response never reports success; retrying the same choice is safe.
+
+This works for saved titles across all four content types and original bundled
+titles, using the same category-only UUID/override path described below. Notes,
+artwork, metadata and personal MAL fields are untouched, and originals are not
+inserted as duplicate saved shows. Anime keeps its incremental rendering: a
+just-moved title can be revealed without mounting the whole destination list.
+The existing detail-page editor remains available as well.
 
 ## Re-rank directly from a detail page
 
@@ -132,7 +200,7 @@ This site is not affiliated with or endorsed by AniList or MyAnimeList.
 - **Public Supabase snapshots are cached per project in localStorage**, with a
   memory fallback when storage is blocked/full. Cached data is shown before a
   live request finishes. Within a **5-minute full-snapshot lifetime**, a small
-  index checks IDs, categories, artwork/list-state and identity changes without
+  index checks IDs, categories, genres, artwork/list-state and identity changes without
   downloading every synopsis/note. Only added/changed records need full row
   fetches; deleted IDs disappear and category-only changes are patched. After
   five minutes the full snapshot is refreshed. Last-known snapshots can survive
@@ -141,10 +209,11 @@ This site is not affiliated with or endorsed by AniList or MyAnimeList.
   500-row pages, so a 420-title collection normally needs one initial request.
 - **Caching never authorizes an edit.** Sessions, passwords, tokens and admin
   membership are not stored in the public cache. Admin management bypasses
-  cached reads; detail pages may show cached content immediately but keep their
-  editor disabled/hidden until live category and admin checks finish. Confirmed
-  re-ranks patch cached categories and open pages immediately. Publish/import,
-  delete and metadata-save paths invalidate/update their affected public cache.
+  cached reads; homepage cards and detail pages may show cached content
+  immediately but keep their editors hidden until live category and admin checks
+  finish. Confirmed re-ranks patch cached categories and open pages immediately.
+  Publish/import, delete and metadata-save paths invalidate/update their affected
+  public cache.
   Request coalescing and generation checks prevent older responses from undoing
   confirmed changes. Invalid, expired or uncacheable data cannot block live
   reads. This cache contains only title fields already public on the site;

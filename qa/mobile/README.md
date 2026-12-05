@@ -18,7 +18,18 @@ search normalization, and immutable record/UUID handling. These checks need no
 browser or additional dependencies. Inline-ranking tests additionally cover
 category-only UUID writes, all 94 bundled identities, immutable regrouping,
 RLS-filtered/failed responses, same-page/storage/Realtime events, stale-read
-protection, account re-verification and cleanup.
+protection, account re-verification and cleanup. Homepage-card tests add
+verified-admin/live-read gating, stable saved/bundled identities, exact labels,
+category-only regrouping with preserved fields, and moved-Anime revelation
+within the existing rendering budget without duplication or deleted-card revival.
+Admin publication tests cover complete fresh-draft defaults, independent saved
+identities, metadata/MAL-field isolation, insert-only consecutive entries,
+unconfirmed UUID responses, and confirmation text independent of the next draft.
+Recently Added tests cover the immutable newest-ten limit, actual timestamp/time
+zone ordering, stable UUID ties, missing-date handling, and unchanged recency on
+re-ranking/enrichment. Genre tests cover provider/manual separators, compound
+names, exact case-insensitive matching, multi-select OR, combined search/category
+filters, per-tab options, full Anime datasets, and genre-aware cache revalidation.
 
 ## Optional browser comparison (Linux sandbox)
 
@@ -47,10 +58,32 @@ npm run refresh:pages-fallback
 WATCHLIST_QA_FALLBACK=1 node scripts/mobile-smoke.mjs check
 ```
 
+The full `check` includes homepage-card re-ranking, admin publish/reset,
+Recently Added and genre filtering. To run focused checks without creating or
+changing visual baselines:
+
+```sh
+node scripts/card-ranking-smoke.mjs
+WATCHLIST_QA_FALLBACK=1 node scripts/card-ranking-smoke.mjs
+node scripts/admin-publish-smoke.mjs
+WATCHLIST_QA_FALLBACK=1 node scripts/admin-publish-smoke.mjs
+node scripts/collection-tools-smoke.mjs
+WATCHLIST_QA_FALLBACK=1 node scripts/collection-tools-smoke.mjs
+```
+
+When comparing **pre-genre-row** captures, use `WATCHLIST_QA_HIDE_GENRE_ROW=1`
+with `check`. This explicitly hides only the approved new row during historical
+public-layout captures, so unrelated styles/geometry can still compare exactly.
+It is reported as an approved visual exclusion, is forbidden in baseline mode,
+and does not affect the separate genre scenarios: those assert the real row is
+visible at desktop and all ten mobile widths. No baseline is replaced and no
+pixel tolerance is relaxed. For baselines already containing the row, omit it.
+
 `WATCHLIST_QA_URL` can override the default
 `http://127.0.0.1:5173/watchlist/`. All collection data, configuration and artwork
-are mocked. Inline-ranking scenarios also mock Auth, category writes, and
-Supabase Realtime WebSocket frames, including a separate visitor browser context.
+are mocked. Admin publication and detail/homepage-card ranking scenarios also
+mock Auth and insert/category writes. Realtime checks mock WebSocket frames,
+including a separate visitor browser context.
 Other external requests are blocked, and unexpected external writes
 fail the check; it never imports titles or writes to the production database.
 With `WATCHLIST_QA_FALLBACK=1`, the script starts a temporary, read-only server
@@ -91,6 +124,29 @@ versions for before/after comparisons. `npm ci` removes the optional tools again
   preservation, and successful deletion by the original filtered UUID. No real
   credentials or production rows are used; metadata-provider requests must stay
   at zero while searching saved titles.
+- Recently Added: ten newest database timestamps, scrambled response order,
+  all types/categories, poster/date/type/category display and placement above
+  the full A–Z list. Main-list filters do not hide recent additions. Cancelled,
+  denied and confirmed UUID deletes from either list preserve/update both views;
+  successful deletion fills the next newest slot and preserves the add-title
+  draft. Publishing puts the new title in the recent section immediately.
+- Genres: dynamic per-tab tags (including nonstandard fixture genres), exact
+  multi-select OR matching combined with category/search, genre-only **All**,
+  keyboard/focus and 44px mobile targets, horizontal scrolling without page
+  overflow at all ten mobile widths, missing genres and empty tabs. Filtering
+  finds an unmounted final Anime card without losing its 30-card batch budget.
+  Genre-only database changes revalidate through the light index, removed
+  selections are pruned, and cached tags/cards render before held live reads.
+  Re-ranking preserves selected genres; explicit **Show** clears them.
+- Admin publication/reset: consecutive manual entries and TMDB/AniList imports
+  cover all four content types. After confirmation, every field, preview, search
+  result/error/loading state and hidden Anime/MAL identity/personal field resets;
+  type/category/provider defaults are TV Shows/Favorite/TMDB. The message and
+  detail link still identify the submitted title. Rapid duplicate submits and
+  lookup/publish races cannot reuse a draft. Late search responses cannot refill
+  it or erase a newly typed entry. Failed/empty-response saves retain the complete
+  draft. Every successful request is a distinct insert, never an update/upsert of
+  a preceding show, on desktop and mobile without navigation or refresh.
 - Inline re-ranking: public and non-admin detail pages have no edit control;
   admin membership must finish verifying before the dropdown appears. All four
   categories and content types, bundled TV/K-Drama/movie entries, optimistic
@@ -101,6 +157,18 @@ versions for before/after comparisons. `npm ci` removes the optional tools again
   with Realtime deliberately unavailable (storage event); independent visitor
   home/detail pages are updated by mocked Postgres Changes frames without
   sharing the admin's login or local storage.
+- Homepage-card re-ranking: visitors and non-admins have no controls or editable
+  card class; pending membership and cached-only collection reads cannot enable
+  editing. All four exact dropdown options, content types, and bundled originals
+  are covered. Saves must be category-only, move cards without navigation or
+  duplicate rows, and keep search/filter state. Persistent feedback survives an
+  empty filtered source; the explicit **Show** action reveals the destination.
+  Denied and empty-response writes offer retry, pending writes cannot duplicate,
+  and confirmed changes survive reload and update same-browser/independent
+  Realtime visitors. Anime destinations preserve the incremental card budget,
+  including a previously unpaged section. Controls are separate from poster and
+  title links; keyboard focus survives a card move, mobile targets fit at
+  320/390/768px, and signing out during a save cannot restore admin controls.
 - Drawer: slide animation, reduced motion, inert background/unmounted closed sidebar,
   focus trapping/return, Escape/backdrop/close-button/category dismissal,
   restored scrolling, desktop resize, and short landscape scrolling.
@@ -210,7 +278,87 @@ isolation, coalescing, stale-write protection, malformed/private cache payloads,
 quota/disabled storage, partial index fetches, compression round trips and every
 Pages fallback chunk.
 
-The current combined branch passes **154/154** tests after a clean `npm ci`.
-The production build and all eight branch-source snapshot assets match at
+The performance follow-up passed **154/154** tests after a clean `npm ci`.
+Its production build and all eight branch-source snapshot assets matched at
 version `e08e5f3baaf7`; both browser performance modes and all layout/feature
-checks pass, with zero production writes.
+checks passed, with zero production writes.
+
+## Homepage-card re-ranking regression
+
+The card-editor change uses a fresh pre-change capture of
+`485a93dceddb6ae0fefbcf07431484e1d915f5bb` in
+`results/before-card-reranking/`, preserving the approved taller outlined logo
+and previous performance work. These captures were taken before editing and
+were not replaced with the new build. Both Vite-build and raw-fallback full
+checks pass: ten desktop comparisons (five widths, two tabs) have identical
+sampled styles/geometry and **zero significant changed pixels**, and all ten
+mobile widths, navigation, Admin management, detail re-ranking, and homepage
+card scenarios pass. There are no page errors, focus warnings, or production
+writes. Dedicated card-only reports are retained alongside the full reports.
+
+Both 420-title performance checks also pass with **30 initial cards**, **6
+initial poster requests**, **1 cold full-data read**, and **0 warm full-data
+reads / 1 lightweight index request**. All titles remain reachable; full-data
+search/filter/random selection, direct section links, cached outage recovery,
+blocked storage, visible-only artwork and deferred route chunks are preserved.
+The moved-Anime-card path separately verifies that revealing a destination does
+not mount the entire list.
+
+The homepage-card change passed **162/162** tests. Its production build and
+all eight raw-fallback assets matched snapshot **`9f2eaa07c4af`**. Reports and
+screenshots remain ignored local QA artifacts; all browser Auth, writes and
+Realtime frames use local fixtures, not production credentials or title edits.
+No additional schema migration is needed for homepage controls.
+
+## Admin publish/reset regression
+
+The new `admin-publish-smoke.mjs` scenarios reproduced a duplicate-submit race
+before the fix, then passed in both build and raw-fallback modes. Local inserts
+verify that the first row stays unchanged while subsequent titles receive new
+UUIDs; the complete draft/search reset happens only after a valid confirmation.
+Tests also hold metadata requests, exercise failed/empty responses, and start
+editing the next draft while delayed callbacks and collection refreshes settle.
+Dedicated reports/screenshots are in `results/admin-publish-reset/`.
+
+Full build/fallback checks were rerun against the preserved public captures in
+`results/before-card-reranking/`: all ten desktop comparisons have zero
+significant pixel changes, all ten mobile widths pass, and Admin management,
+detail/homepage re-ranking and publish/reset scenarios pass with no page errors
+or focus warnings. Both performance modes preserve the 420-title fixture's
+30-card initial batch, 6 initial poster requests, 1 cold full-data read and 0
+warm full-data reads. All data and writes are mocked; production writes are zero.
+
+The admin-reset follow-up passed **168/168** tests after a clean `npm ci`.
+Its production build and all eight fallback assets matched **`24589bce3a78`**.
+No new dependency, database migration, Auth or policy change was required.
+
+## Recently Added and genre-filter regression
+
+A fresh raw-fallback baseline of snapshot `24589bce3a78` was captured before
+these additions in `results/before-recent-genres/`. Both focused collection-tools
+runs and the full build/fallback checks pass. Historical comparisons use the
+explicit genre-row exclusion described above: all ten desktop comparisons have
+identical sampled styles/geometry and zero significant pixel changes outside
+that requested addition. All ten mobile widths, navigation, Admin list tools,
+detail/homepage re-ranking and publish/reset checks pass. Dedicated genre
+scenarios always render the new row normally, including long scrollable labels.
+Recent additions use actual `created_at` values retained as validated public
+`createdAt` fields; no extra admin query or client-generated creation date is
+needed. The existing small public index additionally checks genres so cached
+filter options do not stay stale after a genre-only metadata change.
+
+Both 420-title performance runs pass with the new row **visible**. It can put the
+first poster just below the fixture's 900px fold: the initial **0** artwork
+requests are correct visible-only behavior. The check asserts those posters
+stay deferred, reveals only the first row, then observes **6** poster requests
+and the same fixed grey skeletons. It does not hide the genre row or eagerly
+request off-screen images. Results retain **30 initial cards**, 30-card scroll
+batches, all 420 titles reachable, **1 cold full-data read**, and **0 warm full-data
+reads / 1 lightweight index read**, including cached outage recovery and blocked
+storage. Reports record initial and first-visible poster counts separately.
+
+The combined suite passes **182/182** tests after a clean `npm ci`; the build and
+all eight fallback assets match **`92e714634b34`**. Reports/screenshots are in the
+ignored `results/before-recent-genres/` directory. All browser sessions, data,
+provider lookups and writes are mocked; production writes, page errors and focus
+warnings are zero. No new app dependency, schema, Auth or policy change is needed.
