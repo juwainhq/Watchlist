@@ -6,7 +6,7 @@ import {links} from './links';
 import {getTitle} from './supabase';
 import {loadTitleMetadata} from './titleMetadata.js';
 import {ratingSource} from './contentTypes.js';
-import {validMalId} from './anime.js';
+import {validMalId, needsAnimePoster} from './anime.js';
 
 const labels = {Favorites:'Favorite', Liked:'Liked', Decent:'Decent', Disliked:'Disliked'};
 const categoryCopy = {Favorites:'A story that has my heart.', Liked:'One I really enjoyed.', Decent:'A mixed but memorable watch.', Disliked:'Not quite for me.'};
@@ -36,14 +36,14 @@ export default function Detail() {
     return () => {active = false;};
   }, [id,retry]);
   useEffect(() => {
-    if (!id || item?.metadataState !== 'pending') return;
+    if (!id || (item?.metadataState !== 'pending' && !needsAnimePoster(item))) return;
     let active = true;
     const timer = setInterval(() => {
       if (document.hidden) return;
       getTitle(id).then(entry => {if (active) {setItem(entry);setEntryState(entry ? 'ready' : 'missing');}}).catch(()=>{});
     },10000);
     return () => {active = false;clearInterval(timer);};
-  },[id,item?.metadataState]);
+  },[id,item?.metadataState,Boolean(item?.poster)]);
   const metadataItem = initial || (item?.type === 'Anime' && (!item.metadataState || retry > 0) ? item : null);
   useEffect(() => {
     if (!metadataItem) { setMetadata(null); setMetadataState(item?.metadataState === 'pending' ? 'pending' : item?.metadataState === 'failed' ? 'error' : 'idle'); return; }

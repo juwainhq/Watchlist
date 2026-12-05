@@ -5,10 +5,10 @@ import {observeShows} from '../src/supabase.js';
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function timers() {
   let sequence=0;
-  const pending=new Map();
+  const pending=new Map(),delays=[];
   return {
-    pending,
-    schedule(fn,ms) {assert.equal(ms,10000);pending.set(++sequence,fn);return sequence;},
+    pending,delays,
+    schedule(fn,ms) {delays.push(ms);pending.set(++sequence,fn);return sequence;},
     cancel(id) {pending.delete(id);},
     async fire() {assert.equal(pending.size,1);const [id,fn]=pending.entries().next().value;pending.delete(id);fn();await tick();},
   };
@@ -48,4 +48,16 @@ test('normal admin subscriptions do not start an extra public polling loop', asy
   const clock=timers();let updates=0;
   const stop=observeShows(async()=>[pendingAnime],()=>{updates++;},error=>{throw error;},{...clock,eventTarget:null});
   await tick();assert.equal(updates,1);assert.equal(clock.pending.size,0);stop();
+});
+
+test('failed/ready records with no poster keep refreshing during explicit recovery, with idle backoff', async () => {
+  const clock=timers();let items=[{...pendingAnime,malId:1,metadataState:'failed'}];
+  const stop=observeShows(async()=>items,()=>{},error=>{throw error;},{...clock,pollForMetadata:true,eventTarget:null});
+  await tick();assert.deepEqual(clock.delays,[10000]);
+  await clock.fire();await clock.fire();await clock.fire();await clock.fire();
+  assert.deepEqual(clock.delays,[10000,20000,40000,60000,60000]);
+  items=[{...items[0],metadataState:'ready'}];await clock.fire();
+  assert.equal(clock.delays.at(-1),10000,'new progress resets idle backoff even if an earlier response was marked ready');
+  items=[{...items[0],poster:'https://example.com/recovered.jpg'}];await clock.fire();
+  assert.equal(clock.pending.size,0);stop();
 });

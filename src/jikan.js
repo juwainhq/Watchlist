@@ -5,7 +5,9 @@ const normalize = value => String(value || '').normalize('NFKC').toLowerCase().r
 const text = (value, max) => typeof value === 'string' ? value.trim().slice(0, max) : '';
 const yearOf = x => String(x.year || x.aired?.prop?.from?.year || x.aired?.from?.slice(0, 4) || '');
 const namesOf = x => [...new Set([x.title_english, x.title, x.title_japanese, ...(x.titles || []).map(t => t.title)].filter(value => typeof value === 'string' && value.trim()))];
-const posterOf = x => normalizePosterUrl(x.images?.webp?.large_image_url || x.images?.jpg?.large_image_url || x.images?.webp?.image_url || x.images?.jpg?.image_url);
+const posterOf = x => [x.images?.webp?.large_image_url,x.images?.jpg?.large_image_url,x.images?.webp?.image_url,x.images?.jpg?.image_url].map(normalizePosterUrl).find(Boolean) || '';
+export const JIKAN_REQUEST_INTERVAL = 2000;
+export const JIKAN_MAX_COOLDOWN = 5 * 60 * 1000;
 
 function abortable(promise, signal) {
   if (!signal) return promise;
@@ -43,10 +45,10 @@ export function normalizeAnimeDetails(x) {
 }
 
 // One shared queue covers search, artwork recovery, details and MAL imports.
-// A 1.1s minimum interval stays below Jikan's 3/s AND 60/min public limits.
+// A 2s minimum interval (including retries) stays below Jikan's 3/s AND 60/min public limits.
 // Inject time/fetch in tests; no API key, cookies or MAL username are sent.
-export function createJikanClient({fetchImpl = (...args) => fetch(...args), interval = 1100, timeout = 12000, now = Date.now, sleep = pause} = {}) {
-  let tail = Promise.resolve(), nextStart = 0;
+export function createJikanClient({fetchImpl = (...args) => fetch(...args), interval = JIKAN_REQUEST_INTERVAL, timeout = 12000, now = Date.now, sleep = pause} = {}) {
+  let tail = Promise.resolve(), nextStart = 0, cooldown = null;
   async function fetchJson(url, signal) {
     const controller = new AbortController();
     const abort = () => controller.abort(signal.reason);
@@ -54,7 +56,7 @@ export function createJikanClient({fetchImpl = (...args) => fetch(...args), inte
     signal?.addEventListener('abort', abort, {once:true});
     const timer = setTimeout(() => controller.abort(), timeout);
     try {
-      const response = await fetchImpl(url, {signal:controller.signal, credentials:'omit', headers:{accept:'application/json'}});
+      const response = await fetchImpl(url, {signal:controller.signal, credentials:'omit', cache:'no-store', headers:{accept:'application/json'}});
       if (!response.ok) return {response};
       let json;
       try { json = await response.json(); }
@@ -62,40 +64,60 @@ export function createJikanClient({fetchImpl = (...args) => fetch(...args), inte
       return {response, json};
     } catch (error) {
       if (signal?.aborted) throw signal.reason;
-      if (controller.signal.aborted) throw new Error('Jikan took too long to respond. Please retry.');
+      if (controller.signal.aborted) throw Object.assign(new Error('Jikan took too long to respond.'),{retryable:true});
       if (error.message?.startsWith('Jikan ')) throw error;
-      throw new Error('Could not reach Jikan. Check your connection and retry.');
+      throw Object.assign(new Error('Could not reach Jikan. Check your connection or browser/network access to api.jikan.moe.'),{retryable:true});
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener('abort', abort);
     }
   }
-  function request(path, params, signal) {
+  function request(path, params, signal, onStatus) {
     const task = tail.then(async () => {
       const url = new URL(`https://api.jikan.moe/v4/${path}`);
       Object.entries(params).forEach(([key, value]) => url.searchParams.set(key, value));
-      for (let attempt = 0; attempt < 3; attempt++) {
+      let lastError;
+      for (let attempt = 1; attempt <= 3; attempt++) {
         signal?.throwIfAborted();
-        const delay = nextStart - now();
-        if (delay > 30000) throw apiError('Jikan is busy. Please wait and retry the import later.', 429);
-        if (delay > 0) await sleep(delay, signal);
+        const notify = value => {if (!signal?.aborted) onStatus?.({attempt,maxAttempts:3,...value});};
+        const delay = Math.max(0,nextStart - now());
+        if (delay > JIKAN_MAX_COOLDOWN) throw Object.assign(apiError('Jikan requested a cooldown longer than five minutes. Retry missing posters after the cooldown.',cooldown?.status || 429),{retryAt:nextStart,pauseQueue:true});
+        if (delay > 0) {
+          notify({stage:lastError ? 'retrying' : cooldown ? 'cooldown' : 'waiting',retryAt:nextStart,status:lastError?.status || cooldown?.status,message:lastError?.message || cooldown?.message || 'Spacing Jikan requests two seconds apart.'});
+          await sleep(delay,signal);
+        }
         signal?.throwIfAborted();
+        cooldown = null;
         nextStart = now() + interval;
-        const {response, json} = await fetchJson(url, signal);
+        notify({stage:'fetching',retryAt:null,message:`Fetching from Jikan (attempt ${attempt}/3).`});
+        let result;
+        try { result = await fetchJson(url,signal); }
+        catch (error) {
+          if (signal?.aborted) throw signal.reason;
+          if (!error.retryable || attempt === 3) throw error;
+          lastError = error;
+          nextStart = Math.max(nextStart,now() + Math.max(interval,2000 * 2 ** (attempt - 1)));
+          continue;
+        }
+        const {response,json} = result;
         if (response.ok) return json;
-        if ([429, 503].includes(response.status)) {
+        const message = response.status === 404 ? 'This MAL anime ID was not found on Jikan (HTTP 404).' : response.status === 429 ? 'Jikan is rate limiting requests (HTTP 429).' : `Jikan returned HTTP ${response.status}.`;
+        const error = apiError(message,response.status);
+        if (response.status === 429 || response.status >= 500) {
           const header = response.headers.get('retry-after');
           const retryAfter = header == null ? 0 : /^\d+(\.\d+)?$/.test(header) ? Number(header) * 1000 : Date.parse(header) - now();
-          // Do not retry earlier than the server asks, or wait indefinitely.
-          nextStart = Math.max(nextStart, now() + (Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 1500 * 2 ** attempt));
-          if (retryAfter > 30000) throw apiError('Jikan is busy. Please wait and retry the import later.', response.status);
-          if (attempt < 2) continue;
+          const backoff = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 2000 * 2 ** (attempt - 1);
+          nextStart = Math.max(nextStart,now() + Math.max(interval,backoff));
+          cooldown = {status:response.status,message};
+          error.retryAt = nextStart;
+          if (nextStart - now() > JIKAN_MAX_COOLDOWN) {error.pauseQueue = true;throw error;}
+          if (attempt < 3) {lastError = error;continue;}
         }
-        throw apiError(response.status === 404 ? 'This MAL anime ID was not found on Jikan.' : response.status === 429 ? 'Jikan’s request limit was reached. Wait a moment and retry.' : 'Jikan is unavailable. Please retry later.', response.status);
+        throw error;
       }
     });
     tail = task.catch(() => {});
-    return abortable(task, signal);
+    return abortable(task,signal);
   }
   async function searchAnime(query, signal) {
     const input = typeof query === 'string' ? query.trim() : '';
@@ -111,9 +133,9 @@ export function createJikanClient({fetchImpl = (...args) => fetch(...args), inte
       titles:namesOf(x), year:yearOf(x), poster:posterOf(x), media:`Anime${x.type ? ` · ${x.type}` : ''}`,
     }));
   }
-  async function animeDetails(id, signal) {
+  async function animeDetails(id, signal, {onStatus} = {}) {
     if (!validMalId(id)) throw new Error('Invalid MAL anime ID.');
-    const json = await request(`anime/${Number(id)}`, {}, signal);
+    const json = await request(`anime/${Number(id)}`, {}, signal,onStatus);
     const details = normalizeAnimeDetails(json?.data);
     if (details.malId !== Number(id)) throw new Error('Jikan returned a different anime. Please retry.');
     return details;

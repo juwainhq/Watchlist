@@ -1,5 +1,5 @@
 import {XMLParser, XMLValidator} from 'fast-xml-parser';
-import {groupForMalEntry, groupForMalScore, needsAnimeMetadata, normalizeWatchStatus, validMalId} from './anime.js';
+import {groupForMalEntry, groupForMalScore, needsAnimeMetadata, needsAnimePoster, normalizeWatchStatus, validMalId} from './anime.js';
 import {animeDetails} from './jikan.js';
 import {saveMalBatch, enrichMalTitle} from './supabase.js';
 
@@ -53,8 +53,8 @@ export function planMalImport(parsed, scope = DEFAULT_MAL_IMPORT_SCOPE) {
 }
 
 export const MAL_SAVE_BATCH_SIZE = 100;
-export const MAL_DETAILS_BATCH_SIZE = 5;
-export const MAL_DETAILS_BATCH_DELAY = 1000;
+export const MAL_DETAILS_BATCH_SIZE = 3;
+export const MAL_DETAILS_BATCH_DELAY = 2000;
 const importFields = ['title','group','malScore','watchStatus','metadataState'];
 const sameImport = (previous, next) => previous && importFields.every(key => String(previous[key] ?? '') === String(next[key] ?? ''));
 
@@ -113,53 +113,69 @@ export function waitForMalBatch(ms, signal) {
   });
 }
 
-const accessError = error => ['42501','PGRST301'].includes(error?.code) || [401,403,429,503].includes(error?.status);
-
-// Phase 2 runs independently AFTER title import resolves. At most five jobs
-// are outstanding; Jikan's shared per-request limiter still protects 3/s and
-// 60/min quotas inside each batch, followed by a 1s pause between batches.
-export async function enrichMalEntries(items, {signal,onProgress = () => {},onBatch = () => {},lookup = animeDetails,update = enrichMalTitle,sleep = waitForMalBatch} = {}) {
-  const queue = [...new Map(items.filter(needsAnimeMetadata).map(item=>[item.id,item])).values()];
-  const result = {updated:0,failed:[],remaining:queue.length,cancelled:false,paused:false};
-  const progress = (stage,title = '') => onProgress({completed:result.updated + result.failed.length,total:queue.length,updated:result.updated,failed:result.failed.length,stage,title});
+// Phase 2 is independent of XML saves. Three jobs may be outstanding, but
+// Jikan's shared queue spaces EVERY HTTP request/retry at least two seconds
+// apart. A Jikan failure must not abandon all of the remaining saved titles.
+export async function enrichMalEntries(items, {signal,postersOnly = false,onProgress = () => {},onItem = () => {},onBatch = () => {},lookup = animeDetails,update = enrichMalTitle,sleep = waitForMalBatch} = {}) {
+  const queue = [...new Map(items.filter(postersOnly ? needsAnimePoster : needsAnimeMetadata).map(item=>[item.id,item])).values()];
+  const result = {updated:0,posters:0,withoutPoster:[],failed:[],remaining:queue.length,cancelled:false,paused:false,pauseReason:''};
+  let batch = 0, lastFailure = null;
+  const progress = (stage,title = '',status = {}) => onProgress({completed:result.updated + result.failed.length,total:queue.length,updated:result.updated,posters:result.posters,withoutPoster:result.withoutPoster.length,failed:result.failed.length,batch,batches:Math.ceil(queue.length / MAL_DETAILS_BATCH_SIZE),lastFailure,...status,stage,title});
   progress('details');
   for (let offset = 0; offset < queue.length; offset += MAL_DETAILS_BATCH_SIZE) {
     if (signal?.aborted) break;
     if (offset) {
-      progress('waiting');
+      progress('waiting','',{message:'Waiting two seconds before the next batch.',retryAt:Date.now() + MAL_DETAILS_BATCH_DELAY});
       try { await sleep(MAL_DETAILS_BATCH_DELAY,signal); }
       catch (error) { if (!signal?.aborted) throw error; break; }
     }
     if (signal?.aborted) break;
+    batch++;
     const records = [];
-    const outcomes = await Promise.all(queue.slice(offset,offset + MAL_DETAILS_BATCH_SIZE).map(async item => {
+    await Promise.all(queue.slice(offset,offset + MAL_DETAILS_BATCH_SIZE).map(async item => {
       let writing = false;
       try {
         signal?.throwIfAborted();
-        const details = await lookup(item.malId,signal);
+        const details = await lookup(item.malId,signal,{onStatus:status=>progress(status.stage,item.title,status)});
         signal?.throwIfAborted();
         writing = true;
+        progress('saving',item.title,{message:'Saving this title’s poster and details to Supabase now.'});
+        // Persist each result immediately, not when the batch/list finishes.
+        // In-flight writes are confirmed even if Pause was clicked meanwhile.
         const saved = await update(item,details);
         if (!saved?.id || saved.id !== item.id) throw new Error('The database did not confirm this metadata update.');
         records.push(saved); result.updated++;
-        progress('details',item.title);
-        return {ok:true};
+        if (needsAnimePoster(item) && !needsAnimePoster(saved)) result.posters++;
+        if (needsAnimePoster(saved)) result.withoutPoster.push({malId:item.malId,title:item.title,message:'Jikan returned no usable poster URL. You can retry this title later.'});
+        onItem(saved);
+        progress('details',item.title,{message:'Saved to Supabase.'});
       } catch (error) {
-        if (signal?.aborted && !writing) return {cancelled:true};
-        let message = error.message || 'Details could not be loaded.';
+        if (signal?.aborted && !writing) return;
+        let message = `${writing ? 'Supabase' : 'Jikan'}: ${error.message || 'Details could not be loaded.'}`;
         if (!writing) {
-          try { const failed = await update(item,null); if (failed?.id === item.id) records.push(failed); }
-          catch (writeError) { message += ` ${writeError.message || 'Could not record the metadata error.'}`; result.paused ||= accessError(writeError); }
+          try {
+            const failed = await update(item,null);
+            if (!failed?.id || failed.id !== item.id) throw new Error('The database did not confirm the retry marker.');
+            records.push(failed); onItem(failed);
+          } catch (writeError) {
+            message += ` Supabase: ${writeError.message || 'Could not record the metadata error.'}`;
+            result.paused = true;
+            result.pauseReason = 'Supabase could not confirm a write. Check the error and retry missing posters; any posters already saved are kept.';
+          }
+        } else {
+          result.paused = true;
+          result.pauseReason = 'Supabase could not confirm a write. Check admin access/connection and retry missing posters. A disconnected response may still have saved its poster.';
         }
-        result.failed.push({malId:item.malId,title:item.title,message});
-        result.paused ||= accessError(error);
-        progress('details',item.title);
-        return {error};
+        if (error.pauseQueue) {
+          result.paused = true;
+          result.pauseReason = `Jikan requested an extended cooldown. Retry missing posters after ${new Date(error.retryAt).toLocaleTimeString()}.`;
+        }
+        lastFailure = {malId:item.malId,title:item.title,message};
+        result.failed.push(lastFailure);
+        progress('error',item.title,{message});
       }
     }));
     if (records.length) onBatch(records);
-    // Pause a service-wide outage rather than spend minutes retrying every ID.
-    if (outcomes.every(outcome=>outcome.error && outcome.error.status !== 404)) result.paused = true;
     if (result.paused || signal?.aborted) break;
   }
   result.cancelled = Boolean(signal?.aborted);

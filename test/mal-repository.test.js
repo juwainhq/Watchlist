@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createClient} from '@supabase/supabase-js';
-import {fromShow,normalizeTitle,upsertAnimeBatch,updateAnimeMetadata,listShows} from '../src/supabase.js';
+import {fromShow,normalizeTitle,upsertAnimeBatch,updateAnimeMetadata,listShows,MAL_METADATA_SAVE_TIMEOUT} from '../src/supabase.js';
 
 const id='f7291722-ec40-4a49-8652-1c69e91edbec';
 const input={id,title:'XML title',type:'Anime',group:'Favorites',malId:1,malScore:9,watchStatus:'Completed',poster:'',description:'',genre:'',year:'',rating:null,note:'My private curation is not an import field.',metadataState:'pending'};
@@ -16,7 +16,7 @@ function mockClient(handler) {
   const client=createClient('https://test-project.supabase.co','public-test-key',{
     auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},
     global:{fetch:async(url,options)=>{
-      const request={url:new URL(url),method:options.method,headers:new Headers(options.headers),body:options.body ? JSON.parse(options.body) : null};
+      const request={url:new URL(url),method:options.method,headers:new Headers(options.headers),body:options.body ? JSON.parse(options.body) : null,signal:options.signal};
       calls.push(request);
       return handler(request);
     }},
@@ -117,4 +117,55 @@ test('the nullable metadata-state migration preserves legacy records, constraint
   assert.match(migration,/'pending', 'ready', 'failed'/);
   assert.match(migration,/mal_metadata_state is null or type = 'Anime'/);
   assert.doesNotMatch(migration,/set not null|default |disable row level security|drop policy|grant |delete from|update public\.|truncate|drop table/i);
+});
+
+test('poster writes validate metadata only, not stale personal fields, and require a returned saved URL', async () => {
+  const {client,calls}=mockClient(request=>Response.json({...rowFor(input),...request.body}));
+  await updateAnimeMetadata(client,{...input,group:'old-invalid-category',malScore:0,watchStatus:'unknown',note:undefined},details);
+  assert.equal(calls[0].body.poster_url,details.poster);assert.equal(Object.hasOwn(calls[0].body,'mal_score'),false);
+  assert.ok(calls[0].signal,'metadata writes have a bounded timeout rather than hanging the retry controller forever');
+  const unconfirmed=mockClient(()=>Response.json(rowFor(input)));
+  await assert.rejects(()=>updateAnimeMetadata(unconfirmed.client,input,details),/did not confirm the poster URL/);
+});
+
+test('a stalled Supabase poster write times out, reports unconfirmed data and permits a later retry', async () => {
+  assert.equal(MAL_METADATA_SAVE_TIMEOUT,30000);
+  const {client}=mockClient(request=>new Promise((_resolve,reject)=>request.signal.addEventListener('abort',()=>reject(request.signal.reason),{once:true})));
+  // Keep the test event loop alive; AbortSignal.timeout itself uses an unref'ed timer.
+  const keepAlive=setTimeout(()=>{},1000);
+  try {await assert.rejects(()=>updateAnimeMetadata(client,input,details,{timeout:10}),error=>/Timeout|aborted/i.test(error.message));}
+  finally {clearTimeout(keepAlive);}
+});
+
+test('a concurrent poster save is preserved atomically instead of overwritten by a stale retry snapshot', async () => {
+  const current={...rowFor(input),poster_url:'https://example.com/new-custom.jpg',mal_metadata_state:'ready'};
+  const {client,calls}=mockClient(request=>{
+    if(request.method==='PATCH') {
+      assert.equal(request.url.searchParams.get('poster_url'),'eq.','only write artwork if the database column is still empty');
+      return Response.json([]);
+    }
+    assert.equal(request.method,'GET');return Response.json([current]);
+  });
+  const result=await updateAnimeMetadata(client,input,details);
+  assert.equal(result.poster,current.poster_url);assert.equal(calls.length,2);
+});
+
+
+test('legacy malformed poster URLs are recoverable without overwriting concurrent valid artwork', async () => {
+  const legacy={...rowFor(input),poster_url:'https://',mal_metadata_state:'ready'};
+  const item=fromShow(legacy);
+  assert.equal(item.poster,'','invalid stored artwork is eligible for recovery');
+  for (const concurrent of [false,true]) {
+    let patches=0;
+    const {client,calls}=mockClient(request=>{
+      if(request.method==='GET') return Response.json([legacy]);
+      patches++;
+      assert.equal(request.url.searchParams.get('poster_url'),patches===1 ? 'eq.' : `eq.${legacy.poster_url}`);
+      if(patches===1 || concurrent) return Response.json([]);
+      return Response.json({...legacy,...request.body});
+    });
+    if(concurrent) await assert.rejects(()=>updateAnimeMetadata(client,item,details),/not updated/);
+    else assert.equal((await updateAnimeMetadata(client,item,details)).poster,details.poster);
+    assert.deepEqual(calls.map(request=>request.method),['PATCH','GET','PATCH']);
+  }
 });
