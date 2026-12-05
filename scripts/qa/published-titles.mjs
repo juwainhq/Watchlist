@@ -21,6 +21,7 @@ export async function checkPublishedTitles({browser,base,directory,pixel}) {
   const errors=[],unexpectedWrites=[],providerRequests=[];
   async function open(width) {
     const context=await browser.newContext({viewport:{width,height:900},isMobile:width<=800,hasTouch:width<=800,reducedMotion:'reduce'});
+    await context.routeWebSocket('**',socket=>socket.close());
     const expires=Math.floor(Date.now()/1000)+86400;
     const token=`${encode({alg:'HS256',typ:'JWT'})}.${encode({sub:user.id,role:'authenticated',aud:'authenticated',exp:expires})}.test-signature`;
     await context.addInitScript(({user,token,expires})=>localStorage.setItem('sb-mobile-test-auth-token',JSON.stringify({access_token:token,refresh_token:'local-test-refresh-token',token_type:'bearer',expires_in:86400,expires_at:expires,user})),{user,token,expires});

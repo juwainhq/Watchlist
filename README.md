@@ -4,10 +4,11 @@ A public static watchlist for GitHub Pages. It displays the original bundled tit
 
 ## Supabase setup
 
-This branch is configured for the selected Supabase project using its **public anon key** in `public/watchlist-config.json`. The initial schema is in `supabase/migrations/20261204000000_create_watchlist_shows.sql`. The additive `20261204010000_add_anime_and_mal.sql` migration enables Anime and adds constrained, nullable MAL fields without changing existing data, Auth, grants or RLS policies. The additive `20261204020000_track_anime_metadata.sql` migration adds a nullable Anime metadata-state marker for safe background resumption; it does not modify existing records, Auth, grants or policies. All three migrations have been applied to the selected project. Together they define:
+This branch is configured for the selected Supabase project using its **public anon key** in `public/watchlist-config.json`. The initial schema is in `supabase/migrations/20261204000000_create_watchlist_shows.sql`. The additive `20261204010000_add_anime_and_mal.sql` migration enables Anime and adds constrained, nullable MAL fields without changing existing data, Auth, grants or RLS policies. The additive `20261204020000_track_anime_metadata.sql` migration adds a nullable Anime metadata-state marker for safe background resumption; it does not modify existing records, Auth, grants or policies. The additive `20261204030000_add_inline_ranking.sql` migration adds admin-protected category overrides for bundled titles and publishes category changes through Supabase Realtime; it does not change existing rankings, notes, scores, Auth users, or existing policies. All four migrations have been applied to the selected project. Together they define:
 
 - `shows`: `id`, `title`, `type` (`TV Show`, `K-Drama`, `Movie`, `Anime`), `category`, `poster_url`, `description`, `genre`, `tmdb_rating`, plus `release_year`, `note`, and `created_at`. Anime has a unique optional `mal_id`, `mal_rating` (community score), `mal_score` (personal 1–10 score), and `watch_status` (personal list status, not airing status). A nullable `mal_metadata_state` tracks XML background work (`pending`, `ready`, or `failed`); null preserves legacy/manual behavior. Anime never writes a score to `tmdb_rating`.
 - `watchlist_admins`: the IDs of Supabase Auth users allowed to manage the watchlist.
+- `bundled_title_categories`: a unique `(type, title)` key and `category` for original bundled entries. Only explicit re-ranks create a row; the original 94 entries, artwork and notes stay bundled. Public reads and admin-only insert/update policies use the same admin membership check.
 
 Row-level security allows everyone to read shows. Only authenticated users listed in `watchlist_admins` can insert, update, or delete shows; each signed-in user can only read their own admin membership. MAL upserts use the same admin-only insert/update policies; no browser user can write the admin list. Do not disable these policies or use a service-role key on the frontend. The project currently permits account registration, but registering alone **does not** grant admin access.
 
@@ -29,9 +30,44 @@ At the top of **Make it yours**, the highlighted **My Take** dropdown offers exa
 
 The **Your published titles** panel lists saved Supabase records in **A–Z order** and refreshes after publishing or MAL import. Its separate **Search published titles** field searches saved title names locally (case/accent-insensitive), without calling TMDB/AniList or changing your add-title draft. Content-type buttons (**TV Shows, K-Dramas, Movies, Anime**) and category buttons (**Favorites, Liked, Decent, Disliked**) combine with the search; **All types**, **All categories**, and **Reset filters** let you widen the results again. A live result count and clear empty state show what is being displayed. Each card has a **Delete** button with a confirmation prompt. The card is removed only after Supabase confirms the deletion; existing admin-only RLS policies apply. The original bundled titles are stored in `src/seed.js`/`src/data.js`, not Supabase, and are unchanged by this panel.
 
+## Re-rank directly from a detail page
+
+Visitors (including signed-in accounts without `watchlist_admins` membership)
+see only the current **My Take** category. No edit control is rendered. After
+signing in as an authorized admin, open any title’s detail page and use the
+category dropdown beside the label: **Favorite, Liked, Decent, Disliked**. There
+is no separate Save button or admin-panel round trip.
+
+Selecting a category immediately previews it and starts a Supabase save. The
+control is disabled while saving; a small confirmation appears only after a
+matching database row is returned. Failed/unconfirmed saves restore the last
+known category on screen and offer **Retry save**. A lost response may still
+have committed; retrying the same category is safe. The control remains hidden
+until admin membership and the stored category are verified, and disappears
+when signing out or changing accounts.
+
+Saved titles update **only `shows.category`**, targeted by their actual UUID.
+Bundled titles upsert only their category in `bundled_title_categories`, so they
+move between homepage groups without duplication or changes to the bundled
+source. Neither path changes notes, posters, metadata, MAL personal scores,
+watch status or community ratings. Re-importing MAL XML retains its existing
+score/status-to-category mapping and can replace a manual category choice.
+
+Confirmed saves notify other same-origin tabs immediately. Supabase Realtime
+also updates open homepage/detail pages in other browsers under the existing
+public-read RLS; the migration enables `shows` and `bundled_title_categories` in
+`supabase_realtime`. Pages refetch after a connection/reconnection, window focus
+or back/forward-cache restoration. Older in-flight reads cannot undo a newer
+category event, and metadata-only Anime updates do not cause a collection
+refetch per poster. No manual page reload is needed. Live cross-browser updates
+require an available Realtime connection; navigation/focus revalidates from the
+database if a connection was interrupted.
+
+## Collection artwork
+
 TMDB collection posters use absolute `https://image.tmdb.org/t/p/w500/<poster_path>` URLs, including older saved paths and thumbnail URLs. Missing or broken artwork is resolved with the same exact-title/media/year TMDB lookup used by detail pages; unreliable bundled third-party hotlinks and the old TV-only fallback are no longer used. Lookups are shared, limited to four at a time, and cached as public metadata in session storage for up to 24 hours (the site also works with storage disabled). Failed image loads can refresh stale metadata once, without a retry loop. Working custom artwork is preserved.
 
-Grid images load eagerly with asynchronous decoding, explicit dimensions, and no referrer/CORS requirement. Every poster keeps a 2:3 frame and a local, styled placeholder while loading or when artwork is unavailable, so missing images do not leave broken-image icons or shift the grid.
+Poster requests use viewport-triggered loading plus native `loading="lazy"`, asynchronous decoding, explicit dimensions, and no referrer/CORS requirement. Metadata recovery for missing/broken artwork also waits until the poster is visible. Priority hints apply only after visibility; off-screen cards do not start a recovery queue. Every poster keeps its existing 2:3 frame. A neutral grey skeleton fills that exact frame while loading (with reduced-motion support); the existing unavailable-artwork fallback remains when a lookup fails. Images therefore do not leave broken-image icons or shift the grid.
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
 
@@ -81,6 +117,53 @@ During saving, **Stop after this save batch** waits for confirmation of the in-f
 
 This site is not affiliated with or endorsed by AniList or MyAnimeList.
 
+## Loading performance and browser caching
+
+- **Anime renders in batches of 30**, instead of mounting the entire 400+ title
+  collection. More cards appear automatically as the end of a section enters
+  view, with a keyboard-accessible **Load more** fallback. The final partial
+  batch can be smaller. Category headings, complete counts, grids, card sizes
+  and responsive breakpoints stay the same. Search and filters still inspect
+  the full collection, and **Surprise me** still uses every eligible title, not
+  just rendered cards. Changing a search/filter resets the rendered batch;
+  direct category links start with that category’s batch rather than mounting
+  hundreds of earlier cards. Previously loaded cards remain available as you
+  scroll back up.
+- **Public Supabase snapshots are cached per project in localStorage**, with a
+  memory fallback when storage is blocked/full. Cached data is shown before a
+  live request finishes. Within a **5-minute full-snapshot lifetime**, a small
+  index checks IDs, categories, artwork/list-state and identity changes without
+  downloading every synopsis/note. Only added/changed records need full row
+  fetches; deleted IDs disappear and category-only changes are patched. After
+  five minutes the full snapshot is refreshed. Last-known snapshots can survive
+  up to **24 hours** during an outage, accompanied by an explicit connection
+  warning; focus/navigation retries live reads. Both full and index reads use
+  500-row pages, so a 420-title collection normally needs one initial request.
+- **Caching never authorizes an edit.** Sessions, passwords, tokens and admin
+  membership are not stored in the public cache. Admin management bypasses
+  cached reads; detail pages may show cached content immediately but keep their
+  editor disabled/hidden until live category and admin checks finish. Confirmed
+  re-ranks patch cached categories and open pages immediately. Publish/import,
+  delete and metadata-save paths invalidate/update their affected public cache.
+  Request coalescing and generation checks prevent older responses from undoing
+  confirmed changes. Invalid, expired or uncacheable data cannot block live
+  reads. This cache contains only title fields already public on the site;
+  the separate TMDB/AniList metadata session cache retains its existing policy.
+- **Production assets are minified and code-split.** Admin/XML-import, detail,
+  and Supabase SDK code load separately, rather than all being embedded in the
+  first entry script. Lossless gzip/Brotli sidecars are generated for assets
+  over 1 KB, from final emitted bytes. GitHub Pages/CDNs negotiate their own
+  compression; the sidecars are available to hosts configured to use them.
+  Existing external poster URLs and image quality are unchanged.
+- **Both Pages modes support lazy route chunks.** Branch-source fallback uses a
+  tiny `app.js` bootstrap and the complete hashed `pages-fallback/assets/` tree,
+  with relative chunk/CSS preloads and a version covering every asset. Always
+  refresh/deploy that whole tree, not only the bootstrap and root stylesheet.
+
+These optimizations do not change the MAL XML import’s 100-row write batches,
+three-entry/two-second AniList recovery pacing, score distinctions, admin-only
+RLS, inline re-ranking or the legacy Node server.
+
 ## Run locally
 
 Requires Node.js 22.9 or newer for the repository's tests:
@@ -98,6 +181,6 @@ The public collection's mobile-only drawer, sticky header and layout are scoped 
 
 In **Settings → Pages**, choose **GitHub Actions** as the source. The workflow builds and deploys `dist/` on pushes, subject to your `github-pages` environment's branch protections. It uses the configured Pages base path; the default local Pages build uses `/watchlist/` in `vite.config.js`. If the repository name or custom domain changes, update that default as well.
 
-If you instead use **Deploy from a branch**, the checked-in `pages-fallback/` snapshot serves the app directly from the repository root. After changing frontend code, run `npm run refresh:pages-fallback` and commit `index.html` and `pages-fallback/` alongside your changes. Both deployment modes load `public/watchlist-config.json`. The current Pages URL is `https://juwainhq.github.io/watchlist/`.
+If you instead use **Deploy from a branch**, the checked-in `pages-fallback/` snapshot serves the app directly from the repository root. After changing frontend code, run `npm run refresh:pages-fallback` and commit `index.html` and the entire `pages-fallback/` directory (including hashed lazy/shared assets) alongside your changes. Both deployment modes load `public/watchlist-config.json`. The current Pages URL is `https://juwainhq.github.io/watchlist/`.
 
 The previous Node/SQLite implementation, if used, stored entries separately; SQLite entries are not automatically migrated to Supabase. Preserve and export that data before switching and re-enter/import it into `shows` with the fields above.

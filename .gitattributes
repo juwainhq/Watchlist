@@ -1,2 +1,4 @@
-# Generated Vite bundle; review its source rather than the minified snapshot.
+# Generated Vite bundles; review their source rather than minified snapshots.
 pages-fallback/app.js -diff
+pages-fallback/assets/*.js -diff
+pages-fallback/assets/* linguist-generated=true
