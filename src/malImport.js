@@ -1,6 +1,6 @@
 import {XMLParser, XMLValidator} from 'fast-xml-parser';
 import {groupForMalEntry, groupForMalScore, needsAnimeMetadata, needsAnimePoster, normalizeWatchStatus, validMalId} from './anime.js';
-import {animeDetails} from './jikan.js';
+import {animeMetadata} from './anilist.js';
 import {saveMalBatch, enrichMalTitle} from './supabase.js';
 
 export const MAX_MAL_FILE_SIZE = 10 * 1024 * 1024;
@@ -114,9 +114,9 @@ export function waitForMalBatch(ms, signal) {
 }
 
 // Phase 2 is independent of XML saves. Three jobs may be outstanding, but
-// Jikan's shared queue spaces EVERY HTTP request/retry at least two seconds
-// apart. A Jikan failure must not abandon all of the remaining saved titles.
-export async function enrichMalEntries(items, {signal,postersOnly = false,onProgress = () => {},onItem = () => {},onBatch = () => {},lookup = animeDetails,update = enrichMalTitle,sleep = waitForMalBatch} = {}) {
+// AniList's shared queue spaces EVERY HTTP request/retry at least two seconds
+// apart. A AniList failure must not abandon all of the remaining saved titles.
+export async function enrichMalEntries(items, {signal,postersOnly = false,onProgress = () => {},onItem = () => {},onBatch = () => {},lookup = animeMetadata,update = enrichMalTitle,sleep = waitForMalBatch} = {}) {
   const queue = [...new Map(items.filter(postersOnly ? needsAnimePoster : needsAnimeMetadata).map(item=>[item.id,item])).values()];
   const result = {updated:0,posters:0,withoutPoster:[],failed:[],remaining:queue.length,cancelled:false,paused:false,pauseReason:''};
   let batch = 0, lastFailure = null;
@@ -136,7 +136,7 @@ export async function enrichMalEntries(items, {signal,postersOnly = false,onProg
       let writing = false;
       try {
         signal?.throwIfAborted();
-        const details = await lookup(item.malId,signal,{onStatus:status=>progress(status.stage,item.title,status)});
+        const details = await lookup(item,signal,{onStatus:status=>progress(status.stage,item.title,status)});
         signal?.throwIfAborted();
         writing = true;
         progress('saving',item.title,{message:'Saving this title’s poster and details to Supabase now.'});
@@ -146,12 +146,12 @@ export async function enrichMalEntries(items, {signal,postersOnly = false,onProg
         if (!saved?.id || saved.id !== item.id) throw new Error('The database did not confirm this metadata update.');
         records.push(saved); result.updated++;
         if (needsAnimePoster(item) && !needsAnimePoster(saved)) result.posters++;
-        if (needsAnimePoster(saved)) result.withoutPoster.push({malId:item.malId,title:item.title,message:'Jikan returned no usable poster URL. You can retry this title later.'});
+        if (needsAnimePoster(saved)) result.withoutPoster.push({malId:item.malId,title:item.title,message:'AniList returned no usable poster URL. You can retry this title later.'});
         onItem(saved);
         progress('details',item.title,{message:'Saved to Supabase.'});
       } catch (error) {
         if (signal?.aborted && !writing) return;
-        let message = `${writing ? 'Supabase' : 'Jikan'}: ${error.message || 'Details could not be loaded.'}`;
+        let message = `${writing ? 'Supabase' : 'AniList'}: ${error.message || 'Details could not be loaded.'}`;
         if (!writing) {
           try {
             const failed = await update(item,null);
@@ -168,7 +168,7 @@ export async function enrichMalEntries(items, {signal,postersOnly = false,onProg
         }
         if (error.pauseQueue) {
           result.paused = true;
-          result.pauseReason = `Jikan requested an extended cooldown. Retry missing posters after ${new Date(error.retryAt).toLocaleTimeString()}.`;
+          result.pauseReason = `AniList requested an extended cooldown. Retry missing posters after ${new Date(error.retryAt).toLocaleTimeString()}.`;
         }
         lastFailure = {malId:item.malId,title:item.title,message};
         result.failed.push(lastFailure);

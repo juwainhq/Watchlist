@@ -75,7 +75,7 @@ export default function MalImport({disabled,titlesReady,titles,onStart,onFinish,
       if (active.current) setReport(result);
     } catch(e) {if (active.current) setError(e.message || 'The import could not start. Please retry.');}
     finally {controller.current = null;if (active.current) setRunning(false);onFinish(result);}
-    // No Jikan call can start until the foreground save has completed and the
+    // No AniList call can start until the foreground save has completed and the
     // admin controls/collection have been released. Its errors stay separate.
     if (active.current && result && !result.cancelled && !result.failed.length && !result.remaining) void startDetails(result.items);
   }
@@ -86,14 +86,14 @@ export default function MalImport({disabled,titlesReady,titles,onStart,onFinish,
   return <section className="admin-panel mal-import-panel" aria-labelledby="mal-import-heading">
     <div className="mal-import-heading"><div className="mal-import-icon"><ArrowDownToLine size={21} aria-hidden="true"/></div><div><h2 id="mal-import-heading">Bring your anime along.</h2><p>Save your MAL XML titles first. Posters and details fill in afterwards.</p></div><button type="button" className="admin-primary" aria-expanded={open} aria-controls="mal-import-content" disabled={disabled || working} onClick={()=>setOpen(value=>!value)}>{open ? 'Hide import' : 'Sync from MAL'} <FileUp size={15}/></button></div>
     <div className="mal-poster-retry" aria-labelledby="poster-retry-heading">
-      <div><h3 id="poster-retry-heading">Recover anime artwork</h3><p id="poster-retry-help">{titlesReady ? `${missingPosters} anime with a MAL ID still need a poster.` : 'Loading saved anime…'} No XML upload needed. Includes previously failed or “ready” entries without artwork.</p></div>
+      <div><h3 id="poster-retry-heading">Recover anime artwork</h3><p id="poster-retry-help">{titlesReady ? `${missingPosters} anime still need a poster.` : 'Loading saved anime…'} No XML upload needed. Uses AniList by MAL ID or title, including previously failed or “ready” entries without artwork.</p></div>
       <button type="button" className="admin-primary" aria-describedby="poster-retry-help" disabled={disabled || working || !titlesReady || !missingPosters} onClick={()=>void startDetails(titles,true)}><RotateCw size={15} aria-hidden="true"/> Retry missing posters ({missingPosters})</button>
     </div>
     {open && <div id="mal-import-content" className="mal-import-content">
-      <p className="mal-import-intro">Titles, scores and watch statuses are saved directly from XML in fast database batches. Jikan never holds up the title import.</p>
+      <p className="mal-import-intro">Titles, scores and watch statuses are saved directly from XML in fast database batches. AniList never holds up the title import.</p>
       <ol className="mal-import-steps"><li><a href="https://myanimelist.net/panel.php?go=export" target="_blank" rel="noreferrer">Export your anime list from MAL ↗</a></li><li>Unzip/decompress the download, then choose its <strong>.xml</strong> file below.</li><li>Import your titles. Keep this admin tab open while background artwork loads, or resume missing details later.</li></ol>
       <div className="field-row"><label className="field-label">MAL anime XML export<input type="file" accept=".xml,application/xml,text/xml" disabled={disabled || working || reading} onChange={chooseFile} aria-describedby="mal-file-help"/></label><label className="field-label">Which watched anime?<select value={scope} disabled={disabled || working} onChange={e=>{setScope(e.target.value);setReport(null);setProgress(null);}}><option value="started">All watched: completed, watching, on hold & dropped</option><option value="completed">Completed only</option></select></label></div>
-      <p className="mal-import-help" id="mal-file-help">Maximum 10 MB. XML is read locally; account details, comments, tags and dates are not uploaded. Jikan needs no login or API key.</p>
+      <p className="mal-import-help" id="mal-file-help">Maximum 10 MB. XML is read locally; account details, comments, tags and dates are not uploaded. AniList needs no login or API key.</p>
       {reading && <p role="status" className="lookup-status"><LoaderCircle size={14} className="spin"/> Reading export…</p>}
       {plan && <div className="mal-import-review">
         <h3>{plan.entries.length} anime ready to import{parsed.username ? ` from ${parsed.username}` : ''}</h3><p className="mal-import-help">{filename} · {parsed.total} export entries. Imported titles are public under <strong>Anime</strong> as soon as they are saved, even without a poster.</p>
@@ -107,7 +107,7 @@ export default function MalImport({disabled,titlesReady,titles,onStart,onFinish,
       </div>}
       {progress && <div className="mal-import-progress mal-save-progress">
         <ImportProgress label="Step 1 · Titles saved" progress={progress} unit="saved"/>
-        {running ? <><p role="status" aria-live="polite"><LoaderCircle size={15} className="spin"/> Saving XML titles, scores and statuses — no Jikan requests.</p><button type="button" className="signout" disabled={stopping} onClick={()=>{setStopping(true);controller.current?.abort();}}>{stopping ? 'Stopping after this save batch…' : 'Stop after this save batch'}</button><p className="mal-import-help">An in-flight database batch is allowed to finish and is counted only after confirmation.</p></> : <p className="mal-import-help">Confirmed saved titles remain published, even if background metadata fails or you close the page.</p>}
+        {running ? <><p role="status" aria-live="polite"><LoaderCircle size={15} className="spin"/> Saving XML titles, scores and statuses — no AniList requests.</p><button type="button" className="signout" disabled={stopping} onClick={()=>{setStopping(true);controller.current?.abort();}}>{stopping ? 'Stopping after this save batch…' : 'Stop after this save batch'}</button><p className="mal-import-help">An in-flight database batch is allowed to finish and is counted only after confirmation.</p></> : <p className="mal-import-help">Confirmed saved titles remain published, even if background metadata fails or you close the page.</p>}
       </div>}
       {error && <div className="admin-alert error" role="alert">{error}</div>}
       {report && <div className={`admin-alert mal-import-report ${complete ? 'success' : ''}`} ref={reportRef} tabIndex={-1} role="status" aria-live="polite" aria-atomic="true">
@@ -122,16 +122,16 @@ export default function MalImport({disabled,titlesReady,titles,onStart,onFinish,
         <button type="button" className="signout" disabled={pausing} onClick={()=>{setPausing(true);detailsController.current?.abort();}}>{pausing ? 'Pausing — confirming in-flight metadata writes…' : 'Pause background details'}</button>
       </> : pendingDetails > 0 && <button type="button" className="signout" disabled={disabled || running || !titlesReady} onClick={()=>void startDetails(titles)}>Resume missing details ({pendingDetails})</button>}
       {detailsProgress?.lastFailure && enriching && <p className="mal-live-error" role="alert">{detailsProgress.lastFailure.title}: {detailsProgress.lastFailure.message} Successfully saved posters are kept; other titles continue unless Supabase cannot save.</p>}
-      <p className="mal-import-help">Three-title batches. Every Jikan request, including retries, is spaced at least 2 seconds apart. Rate limits use backoff/Retry-After; individual Jikan failures do not stop the list. Posters are saved to Supabase one at a time as they arrive, not at the end of a batch.</p>
+      <p className="mal-import-help">Three-title batches. Every AniList request, including retries, is spaced at least 2 seconds apart. Rate limits use backoff/Retry-After; individual AniList failures do not stop the list. Posters are saved to Supabase one at a time as they arrive, not at the end of a batch.</p>
       <p className="mal-import-help">Keep this admin tab open. Closing/signing out pauses browser work, not saved progress. Use <strong>Retry missing posters</strong> again to restart safely; titles with a saved poster are skipped.</p>
     </div>}
     {detailsError && <div className="admin-alert error" role="alert">{detailsError} Your titles and saved posters are kept. Use Retry missing posters to restart.</div>}
     {detailsReport && <div className="admin-alert mal-details-report" role="status">
       <strong>{detailsReport.cancelled || detailsReport.paused ? 'Background details paused.' : detailsReport.failed.length ? 'Background recovery finished with some errors.' : 'Background details complete.'}</strong>
-      <p>{detailsReport.posters} posters saved · {detailsReport.updated} metadata updates saved · {detailsReport.failed.length} failed · {detailsReport.withoutPoster.length} with no poster on Jikan · {detailsReport.remaining} not attempted. Title data is unaffected.</p>
+      <p>{detailsReport.posters} posters saved · {detailsReport.updated} metadata updates saved · {detailsReport.failed.length} failed · {detailsReport.withoutPoster.length} with no poster on AniList · {detailsReport.remaining} not attempted. Title data is unaffected.</p>
       {detailsReport.pauseReason && <p className="mal-live-error">{detailsReport.pauseReason}</p>}
-      {detailsReport.failed.slice(0,3).map(item=><p className="mal-import-failure" key={item.malId}>{item.title}: {item.message}</p>)}
-      {detailsReport.withoutPoster.length > 0 && <p>Jikan did not provide artwork for some titles. They remain eligible for Retry missing posters; they are not marked as recovered.</p>}
+      {detailsReport.failed.slice(0,3).map((item,index)=><p className="mal-import-failure" key={`${item.malId || item.title}:${index}`}>{item.title}: {item.message}</p>)}
+      {detailsReport.withoutPoster.length > 0 && <p>AniList did not provide artwork for some titles. They remain eligible for Retry missing posters; they are not marked as recovered.</p>}
     </div>}
   </section>;
 }

@@ -107,10 +107,19 @@ export async function saveMalBatch(inputs) {
 // personal score, watch status or notes. A deleted title cannot be recreated.
 export const MAL_METADATA_SAVE_TIMEOUT = 30000;
 export async function updateAnimeMetadata(client, item, details, {timeout = MAL_METADATA_SAVE_TIMEOUT} = {}) {
-  if (item?.type !== 'Anime' || typeof item.id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(item.id) || !validMalId(item.malId)) throw new Error('Invalid saved anime.');
+  const hasMalId = validMalId(item?.malId);
+  const titleOnly = (item?.malId == null || item.malId === '') && typeof item?.title === 'string' && Boolean(item.title.trim()) && item.title.length <= 200;
+  if (item?.type !== 'Anime' || typeof item.id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(item.id) || (!hasMalId && !titleOnly)) throw new Error('Invalid saved anime.');
+  // Title-based recovery never invents/changes a MAL ID. Guard both the UUID
+  // and original title so a renamed or re-identified row cannot get stale art.
+  const identify = request => {
+    const row = request.eq('id',item.id).eq('type','Anime');
+    return hasMalId ? row.eq('mal_id',Number(item.malId)) : row.is('mal_id',null).eq('title',item.title);
+  };
+  const matches = row => row?.id === item.id && row.type === 'Anime' && (hasMalId ? row.mal_id === Number(item.malId) : row.mal_id == null && row.title === item.title);
   let values = {mal_metadata_state:'failed'};
   if (details) {
-    if (Number(details.malId) !== Number(item.malId)) throw new Error('Jikan returned a different MAL ID.');
+    if (hasMalId && Number(details.malId) !== Number(item.malId)) throw new Error('AniList returned a different MAL ID.');
     // Metadata recovery must not depend on validating an old personal score,
     // category or note. Validate only the columns this UPDATE actually writes.
     values = {mal_metadata_state:'ready'};
@@ -123,7 +132,7 @@ export async function updateAnimeMetadata(client, item, details, {timeout = MAL_
     if ((item.rating == null || item.rating === '') && Number.isFinite(rating) && rating >= 0 && rating <= 10) values.mal_rating = rating;
   }
   const write = expectedPoster => {
-    let request = client.from('shows').update(values).eq('id',item.id).eq('mal_id',Number(item.malId)).eq('type','Anime');
+    let request = identify(client.from('shows').update(values));
     // A second tab may have saved/customized artwork since this snapshot.
     // Compare the stored value atomically rather than replacing newer artwork.
     if (values.poster_url) request = request.eq('poster_url',expectedPoster);
@@ -132,9 +141,9 @@ export async function updateAnimeMetadata(client, item, details, {timeout = MAL_
   let {data,error,status} = await write('');
   if (error) throw Object.assign(error,{status});
   if (!data && values.poster_url) {
-    const current = await client.from('shows').select('*').eq('id',item.id).eq('mal_id',Number(item.malId)).eq('type','Anime').abortSignal(AbortSignal.timeout(timeout)).maybeSingle();
+    const current = await identify(client.from('shows').select('*')).abortSignal(AbortSignal.timeout(timeout)).maybeSingle();
     if (current.error) throw Object.assign(current.error,{status:current.status});
-    if (current.data?.id === item.id && current.data.mal_id === Number(item.malId)) {
+    if (matches(current.data)) {
       if (normalizePosterUrl(current.data.poster_url)) return fromShow(current.data);
       // Legacy malformed URLs normalize to an empty poster too. Replace one
       // only if its exact raw value still matches; never overwrite a new URL.
@@ -144,7 +153,7 @@ export async function updateAnimeMetadata(client, item, details, {timeout = MAL_
       }
     }
   }
-  if (!data || data.id !== item.id || data.mal_id !== Number(item.malId)) throw new Error('This anime was not updated. It may have been deleted, or admin access may have changed.');
+  if (!matches(data)) throw new Error('This anime was not updated. It may have been deleted/renamed, or admin access may have changed.');
   if (values.poster_url && !normalizePosterUrl(data.poster_url)) throw new Error('Supabase did not confirm the poster URL was saved. Retry missing posters to check it.');
   return fromShow(data);
 }
@@ -169,7 +178,7 @@ export async function deleteTitle(id) {
 
 // Public collections poll while managed artwork is pending or a saved Anime
 // poster is still missing, and only in visible tabs. Idle polls back off. Saved
-// posters appear without a second hundreds-title Jikan queue in the public grid.
+// posters appear without a second hundreds-title AniList queue in the public grid.
 export function observeShows(load,onData,onError,{pollForMetadata = false,pollInterval = 10000,maxPollInterval = 60000,schedule = setTimeout,cancel = clearTimeout,eventTarget = globalThis.window,isVisible = () => !globalThis.document?.hidden} = {}) {
   let active = true, loading = false, timer, pending = false, delay = pollInterval, signature;
   function arm() {

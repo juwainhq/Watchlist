@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createClient} from '@supabase/supabase-js';
 import {fromShow,normalizeTitle,upsertAnimeBatch,updateAnimeMetadata,listShows,MAL_METADATA_SAVE_TIMEOUT} from '../src/supabase.js';
+import {normalizeAnimeDetails} from '../src/anilist.js';
 
 const id='f7291722-ec40-4a49-8652-1c69e91edbec';
 const input={id,title:'XML title',type:'Anime',group:'Favorites',malId:1,malScore:9,watchStatus:'Completed',poster:'',description:'',genre:'',year:'',rating:null,note:'My private curation is not an import field.',metadataState:'pending'};
-const details={malId:1,title:'A different Jikan alias',type:'Anime',poster:'https://cdn.myanimelist.net/images/anime/1.jpg',description:'A synopsis.',genre:'Action',year:'1998',rating:8.75};
+const details={malId:1,title:'A different AniList alias',type:'Anime',poster:'https://cdn.myanimelist.net/images/anime/1.jpg',description:'A synopsis.',genre:'Action',year:'1998',rating:8.75};
 const rowFor=item=>({id:item.id,...normalizeTitle(item),mal_metadata_state:item.metadataState});
 
 // Exercise the real Supabase query builder, but intercept every HTTP request.
@@ -168,4 +169,28 @@ test('legacy malformed poster URLs are recoverable without overwriting concurren
     else assert.equal((await updateAnimeMetadata(client,item,details)).poster,details.poster);
     assert.deepEqual(calls.map(request=>request.method),['PATCH','GET','PATCH']);
   }
+});
+
+
+test('AniList coverImage.large is saved immediately without touching existing MAL ratings or personal fields', async () => {
+  const source={id:101,idMal:1,type:'ANIME',title:{romaji:'Cowboy Bebop'},description:'AniList synopsis',coverImage:{large:'https://s4.anilist.co/large/101.jpg'},meanScore:92};
+  const metadata=normalizeAnimeDetails(source),existing={...input,rating:8.75};
+  const {client,calls}=mockClient(request=>Response.json({...rowFor(existing),...request.body}));
+  const result=await updateAnimeMetadata(client,existing,metadata);
+  assert.equal(calls[0].method,'PATCH');assert.equal(calls[0].body.poster_url,source.coverImage.large);
+  for(const column of ['title','category','mal_id','mal_score','mal_rating','tmdb_rating','watch_status','note']) assert.equal(Object.hasOwn(calls[0].body,column),false,`${column} must be preserved`);
+  assert.equal(result.rating,8.75);assert.equal(result.malScore,9);assert.equal(result.poster,source.coverImage.large);
+});
+
+test('title-only poster updates are UUID/type/null-MAL/title guarded and do not invent a MAL ID', async () => {
+  const manual={...input,malId:null,title:'Manual anime, part 2'};
+  const metadata=normalizeAnimeDetails({id:987,idMal:100,type:'ANIME',title:{romaji:manual.title},coverImage:{large:'https://s4.anilist.co/large/987.jpg'}});
+  const {client,calls}=mockClient(request=>Response.json({...rowFor(manual),...request.body}));
+  const result=await updateAnimeMetadata(client,manual,metadata);
+  assert.equal(calls.length,1);assert.equal(calls[0].method,'PATCH');
+  assert.equal(calls[0].url.searchParams.get('id'),`eq.${manual.id}`);assert.equal(calls[0].url.searchParams.get('type'),'eq.Anime');
+  assert.equal(calls[0].url.searchParams.get('mal_id'),'is.null');assert.equal(calls[0].url.searchParams.get('title'),`eq.${manual.title}`);
+  assert.equal(Object.hasOwn(calls[0].body,'mal_id'),false);assert.equal(result.malId,null);assert.equal(result.title,manual.title);
+  const renamed=mockClient(()=>Response.json([]));
+  await assert.rejects(()=>updateAnimeMetadata(renamed.client,manual,metadata),/not updated/);
 });
