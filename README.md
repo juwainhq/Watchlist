@@ -26,6 +26,17 @@ Set `tmdbApiKey` in `public/watchlist-config.json` to a TMDB **v3 API key**. Sea
 
 In Admin, **Search by title** searches automatically after a short pause (at least two characters). It searches movies and TV together; K-dramas are TV series on TMDB. You can include a release year, such as `Pay it Forward (2000)`. Select a match to import its title, year, description, genres, rating and `image.tmdb.org` poster URL. The content type is detected from the selected result and remains editable. API-key, connection and rate-limit failures show an error with a retry option instead of an empty result list.
 
+Search results that match your saved Supabase collection show a small
+**Already added · Favorites/Liked/Decent/Disliked** badge with their current
+category. The check uses the full live database collection, independently of the
+published-list filters, and updates after publication, deletion or re-ranking.
+It does not make a database request for every result. Matching uses exact
+normalized titles/alternate names, media kind and known release years; anime
+imports also match by MAL ID, even when their English and XML titles differ.
+The badge is informational: the result remains selectable and the existing
+import/edit/publish flow is unchanged. While the collection is loading or cannot
+be checked, a status/retry message is shown instead of claiming a match is new.
+
 At the top of **Make it yours**, the highlighted **My Take** dropdown offers exactly **Favorite**, **Liked**, **Decent**, and **Disliked**. This personal rating is separate from the numeric TMDB score; Favorite maps to the public **Favorites** section. The form shows the selected content type and destination before publishing. After a successful save, a visible confirmation names the submitted title and destination (for example, **Psych has been added to TV Shows → Favorites.**) and links directly to that public section. Public sections have prominent **Favorites**, **Liked**, **Decent**, and **Disliked** headings under each content-type tab.
 
 After a confirmed **Publish to site**, the add-title form and poster preview
@@ -72,9 +83,14 @@ posters, card re-ranking, detail links and normal incremental loading are kept.
 ## Quick re-ranking on homepage cards
 
 Sign in through **Admin** with an authorized `watchlist_admins` account, then
-return to the homepage. Each poster card has a small pencil button. Click, tap,
-or focus it with the keyboard to open the category dropdown: **Favorite,
-Liked, Decent, Disliked**. Poster and title links still open details normally.
+return to the homepage. Hover over a poster card to reveal its small pencil;
+only that card shows an icon, and moving away hides it. On touch screens,
+**long-press the card for about half a second**, release, then tap the revealed
+pencil. A normal tap still opens details; scrolling, tapping elsewhere, or a few
+seconds of inactivity hides the pencil. Idle cards remain icon-free.
+Keyboard users can Tab to the pencil to reveal and operate the native category
+dropdown: **Favorite, Liked, Decent, Disliked**. Poster and title links still open
+details normally.
 Visitors and signed-in non-admins see no card editor or added card styling.
 Controls appear only after admin membership and the relevant live collection
 read are verified, never from cached data alone; signing out or changing

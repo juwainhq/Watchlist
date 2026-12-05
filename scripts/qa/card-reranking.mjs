@@ -98,7 +98,21 @@ export async function checkCardReranking({browser,base,directory,pixel}) {
   const inSection=async(page,group,title)=>{await page.locator(`#section-${group.toLowerCase()}`).getByRole('link',{name:title,exact:true}).waitFor();assert.equal(await card(page,title).count(),1);};
   const savedMessage=(item,label)=>`${item.title} · ${types[item.type] || item.type} → ${label} saved.`;
   async function home(context,type='Anime'){const page=await context.newPage();await page.goto(`${base}?tab=${encodeURIComponent(type)}`);await page.locator('.card').first().waitFor();return page;}
-  async function select(page,item,group,label=group==='Favorites'?'Favorite':group){await editor(page,item.title).selectOption(group);await page.getByText(savedMessage(item,label),{exact:true}).waitFor();}
+  async function revealEditor(page,title){
+    const target=card(page,title);await target.scrollIntoViewIfNeeded();
+    if(await page.evaluate(()=>matchMedia('(hover: hover) and (pointer: fine)').matches))await target.hover();
+    else {
+      const session=await page.context().newCDPSession(page),box=await target.locator('.poster-link').boundingBox();
+      try{
+        await session.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:Math.round(box.x+box.width/2),y:Math.round(box.y+Math.min(80,box.height/2))}]});
+        await page.waitForTimeout(560);
+        await session.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+      }finally{await session.detach();}
+    }
+    assert.ok(await target.locator('.card-rerank').evaluate(element=>Number(getComputedStyle(element).opacity)>0),'reveal the editor before choosing a category');
+  }
+  async function choose(page,title,group){await revealEditor(page,title);await editor(page,title).selectOption(group);}
+  async function select(page,item,group,label=group==='Favorites'?'Favorite':group){await choose(page,item.title,group);await page.getByText(savedMessage(item,label),{exact:true}).waitFor();}
   const contexts=[];
   try{
     const visitor=await openContext({live:true});contexts.push(visitor);
@@ -125,9 +139,9 @@ export async function checkCardReranking({browser,base,directory,pixel}) {
 
     await page.locator('.filter-pills').getByRole('button',{name:'Liked',exact:true}).click();
     await editor(page,fixtures[0].title).waitFor();assert.deepEqual(await editor(page,fixtures[0].title).locator('option').allTextContents(),['Favorite','Liked','Decent','Disliked']);
-    const homeUrl=page.url();await editor(page,fixtures[0].title).click();await page.keyboard.press('Escape');assert.equal(page.url(),homeUrl,'clicking the edit icon must not follow the poster link');
+    const homeUrl=page.url();await revealEditor(page,fixtures[0].title);await editor(page,fixtures[0].title).click();await page.keyboard.press('Escape');assert.equal(page.url(),homeUrl,'clicking the edit icon must not follow the poster link');
     let releaseWrite;store.defer=new Promise(resolve=>{releaseWrite=resolve;});
-    const beforeWrite=writes.length;await editor(page,fixtures[0].title).selectOption('Favorites');await page.getByText(/Saving .*Saved Anime story/).waitFor();
+    const beforeWrite=writes.length;await choose(page,fixtures[0].title,'Favorites');await page.getByText(/Saving .*Saved Anime story/).waitFor();
     assert.equal(await controls(page).evaluateAll(elements=>elements.every(element=>element.disabled)),true,'in-flight writes must be protected against rapid/duplicate changes');
     assert.equal(await editor(page,fixtures[0].title).inputValue(),'Favorites');await inSection(page,'Liked',fixtures[0].title);
     assert.equal(writes.length,beforeWrite+1);assert.equal(store.rows.find(row=>row.id===fixtures[0].id).category,'Liked','never move/claim success before confirmation');
@@ -142,11 +156,11 @@ export async function checkCardReranking({browser,base,directory,pixel}) {
       await select(page,fixtures[0],group);await page.getByRole('button',{name:`Show ${group}`,exact:true}).click();await inSection(page,group,fixtures[0].title);
       assert.ok(await page.locator('.card').count()<=30,'moving into an unpaged destination must not render the whole Anime list');
     }
-    const same=writes.length;await editor(page,fixtures[0].title).selectOption('Liked');assert.equal(writes.length,same);
-    store.failure='denied';await editor(page,fixtures[0].title).selectOption('Disliked');await page.getByRole('alert').waitFor();
+    const same=writes.length;await choose(page,fixtures[0].title,'Liked');assert.equal(writes.length,same);
+    store.failure='denied';await choose(page,fixtures[0].title,'Disliked');await page.getByRole('alert').waitFor();
     assert.equal(await editor(page,fixtures[0].title).inputValue(),'Liked');await inSection(page,'Liked',fixtures[0].title);
     store.failure=null;await page.getByRole('button',{name:'Retry category save',exact:true}).click();await page.getByText(savedMessage(fixtures[0],'Disliked'),{exact:true}).waitFor();await page.getByRole('button',{name:'Show Disliked',exact:true}).click();
-    store.failure='empty';await editor(page,fixtures[0].title).selectOption('Favorites');await page.getByRole('alert').waitFor();assert.equal(await editor(page,fixtures[0].title).inputValue(),'Disliked');
+    store.failure='empty';await choose(page,fixtures[0].title,'Favorites');await page.getByRole('alert').waitFor();assert.equal(await editor(page,fixtures[0].title).inputValue(),'Disliked');
     store.failure=null;await page.getByRole('button',{name:'Retry category save',exact:true}).click();await page.getByText(savedMessage(fixtures[0],'Favorite'),{exact:true}).waitFor();
     await page.reload();await editor(page,fixtures[0].title).waitFor();assert.equal(await editor(page,fixtures[0].title).inputValue(),'Favorites');
     assert.deepEqual(store.rows.find(row=>row.id===fixtures[0].id),{...fixtures[0],category:'Favorite'},'scores, artwork, notes, status and metadata must be unchanged');
@@ -190,7 +204,7 @@ export async function checkCardReranking({browser,base,directory,pixel}) {
       await select(narrow,fixtures[1],'Favorites');await mobile.close();
     }
     let releaseSignout;store.defer=new Promise(resolve=>{releaseSignout=resolve;});
-    await editor(tv,fixtures[1].title).selectOption('Decent');await tv.getByText(/Saving .*Saved TV Show story/).waitFor();
+    await choose(tv,fixtures[1].title,'Decent');await tv.getByText(/Saving .*Saved TV Show story/).waitFor();
     const signout=await owner.newPage();await signout.goto(`${base}?page=admin`);await signout.getByRole('button',{name:'Sign out',exact:true}).click();await signout.locator('.login-card').waitFor();
     await tv.waitForFunction(()=>document.querySelector('.card-rerank')===null);assert.equal(await page.locator('.card-rerank').count(),0);
     store.defer=null;releaseSignout();await inSection(visitorTv,'Decent',fixtures[1].title);await tv.waitForLoadState('networkidle');

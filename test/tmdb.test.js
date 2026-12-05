@@ -31,6 +31,8 @@ test('browser search covers movies, TV and K-dramas, excludes people, and preser
     assert.deepEqual(results.map(x => [x.kind, x.id, x.media]), [['movie',1,'Movie'], ['tv',1,'TV series'], ['tv',3,'K-drama']]);
     assert.equal(results[0].poster, 'https://image.tmdb.org/t/p/w500/movie.jpg');
     assert.equal(results[1].year, '2006');
+    assert.deepEqual(results[0].titles, ['Pay It Forward']);
+    assert.deepEqual(results[2].titles, ['Queen of Tears', '눈물의 여왕'], 'retain original/localized names for existing-title badges');
     assert.equal(calls.length, 1);
   });
 });

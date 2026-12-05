@@ -3,12 +3,17 @@ import {Pencil,X,Check} from 'lucide-react';
 import {myTakeOptions} from './categories.js';
 import {cardRankingKey,cardCategoryLabel,canRankCard} from './cardReranking.js';
 import './card-ranking.css';
+import {installCardEditReveal} from './cardEditReveal.js';
 
 // This is a sibling of the poster link, never an interactive element inside
 // an anchor. Native select supplies touch, keyboard and screen-reader support.
 export function CardCategoryControl({item,pending,onChange}) {
-  const active=pending?.key===cardRankingKey(item);
-  return <label className={`card-rerank${pending ? ' is-saving' : ''}`} title={`Edit category: ${cardCategoryLabel(item.group)}`}><Pencil size={14} aria-hidden="true"/><select data-card-key={cardRankingKey(item)} aria-label={`Change card category for ${item.title}`} title={`Change category for ${item.title}`} value={active?pending.group:item.group} disabled={Boolean(pending)} aria-busy={active} onChange={event=>onChange(item,event.target.value,{element:event.currentTarget})}>{myTakeOptions.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select></label>;
+  const active=pending?.key===cardRankingKey(item),control=useRef(null);
+  useEffect(()=>{
+    const element=control.current,card=element?.closest('.card');
+    if(card)return installCardEditReveal(card,element);
+  },[]);
+  return <label ref={control} className={`card-rerank${pending ? ' is-saving' : ''}`} title={`Edit category: ${cardCategoryLabel(item.group)}`}><Pencil size={14} aria-hidden="true"/><select data-card-key={cardRankingKey(item)} aria-label={`Change card category for ${item.title}`} title={`Change category for ${item.title}`} value={active?pending.group:item.group} disabled={Boolean(pending)} aria-busy={active} onChange={event=>onChange(item,event.target.value,{element:event.currentTarget})}>{myTakeOptions.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select></label>;
 }
 export function CardRankingFeedback({ranking,onView,hidden=false}) {
   const action=useRef(null),notice=ranking.notice;

@@ -9,7 +9,9 @@ import {PNG} from 'pngjs';
 import {checkPublishedTitles} from './qa/published-titles.mjs';
 import {checkDetailReranking} from './qa/detail-reranking.mjs';
 import {checkCardReranking} from './qa/card-reranking.mjs';
+import {checkCardEditorReveal} from './qa/card-editor-reveal.mjs';
 import {checkAdminPublish} from './qa/admin-publish.mjs';
+import {checkAddedTitles} from './qa/added-titles.mjs';
 import {checkGenreFilters} from './qa/genres.mjs';
 import {fallbackAsset} from './qa/fallback-files.mjs';
 const mode=process.argv[2]||'check',fallback=process.env.WATCHLIST_QA_FALLBACK==='1';
@@ -259,7 +261,9 @@ try{
   output.publishedTitles=await checkPublishedTitles({browser,base,directory,pixel});
   output.detailReranking=await checkDetailReranking({browser,base,directory,pixel});
   output.cardReranking=await checkCardReranking({browser,base,directory,pixel});
+  output.cardEditorReveal=await checkCardEditorReveal({browser,base,directory,pixel});
   output.adminPublish=await checkAdminPublish({browser,base,directory,pixel});
+  output.addedTitles=await checkAddedTitles({browser,base,directory,pixel});
   output.genres=await checkGenreFilters({browser,base,directory,pixel});
  }
  assert.deepEqual(errors,[]);assert.deepEqual(externalWrites,[]);assert.deepEqual(focusWarnings,[]);
