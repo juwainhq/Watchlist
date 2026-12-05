@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {normalizeTitle} from '../src/supabase.js';
 import {createJikanClient} from '../src/jikan.js';
-import {groupForMalEntry, groupForMalScore, normalizeWatchStatus, needsAnimeMetadata} from '../src/anime.js';
+import {groupForMalEntry, groupForMalScore, normalizeWatchStatus, needsAnimeMetadata, needsAnimePoster} from '../src/anime.js';
 import {DEFAULT_MAL_IMPORT_SCOPE, MAX_MAL_FILE_SIZE, parseMalXml, planMalImport, importMalEntries, enrichMalEntries, waitForMalBatch, MAL_SAVE_BATCH_SIZE, MAL_DETAILS_BATCH_SIZE, MAL_DETAILS_BATCH_DELAY} from '../src/malImport.js';
 
 const xml = readFileSync(new URL('./fixtures/mal-anime.xml', import.meta.url),'utf8');
@@ -14,6 +14,7 @@ const metadata = id => ({malId:id,title:`Jikan ${id}`,type:'Anime',year:'1998',d
 const saved = input => ({id:`saved-${input.malId}`, mal_id:input.malId});
 const savedBatch = async inputs => inputs.map(saved);
 const counts = ({items,...result}) => result;
+const enrichmentCounts = ({posters,withoutPoster,pauseReason,...result}) => result;
 const records = length => Array.from({length},(_,i)=>({malId:1000+i,title:`XML anime ${i+1}`,malScore:null,watchStatus:'Completed'}));
 const missingDetails = length => records(length).map(entry=>({...entry,...saved(entry),group:'Liked',type:'Anime',poster:'',description:'',genre:'',year:'',rating:null,note:'Do not touch.',metadataState:'pending'}));
 const updatedMetadata = async (item,details) => ({...item,...(details ? {poster:details.poster,description:details.description,genre:details.genre,year:details.year,rating:details.rating} : {}),metadataState:details ? 'ready' : 'failed'});
@@ -96,7 +97,7 @@ test('a missing Jikan ID only fails background metadata; both XML entries are al
   assert.equal(initial.added,2); assert.equal(initial.failed.length,0);
   const writes = [];
   const background = await enrichMalEntries(initial.items,{lookup:async id=>{if(id===1) throw Object.assign(new Error('Not found'),{status:404});return metadata(id);},update:async(item,details)=>{const result=await updatedMetadata(item,details);writes.push(result);return result;}});
-  assert.deepEqual(background,{updated:1,failed:[{malId:1,title:initial.items[0].title,message:'Not found'}],remaining:0,cancelled:false,paused:false});
+  assert.deepEqual(enrichmentCounts(background),{updated:1,failed:[{malId:1,title:initial.items[0].title,message:'Jikan: Not found'}],remaining:0,cancelled:false,paused:false});
   assert.equal(writes.find(item=>item.malId===1).metadataState,'failed');
   assert.equal(writes.find(item=>item.malId===5).metadataState,'ready');
   assert.ok(writes.every(item=>item.malScore && item.watchStatus==='Completed' && item.title===initial.items.find(entry=>entry.malId===item.malId).title));
@@ -244,10 +245,10 @@ test('re-import updates categories when an unscored status changes or a personal
   }
 });
 
-test('background enrichment runs at most five jobs per batch, with a one-second pause between complete batches', async () => {
+test('background enrichment runs at most three jobs per batch and saves each result before advancing', async () => {
   assert.equal(MAL_SAVE_BATCH_SIZE,100);
-  assert.equal(MAL_DETAILS_BATCH_SIZE,5);
-  assert.equal(MAL_DETAILS_BATCH_DELAY,1000);
+  assert.equal(MAL_DETAILS_BATCH_SIZE,3);
+  assert.equal(MAL_DETAILS_BATCH_DELAY,2000);
   const list = missingDetails(11), lookups = [], waits = [], batches = [], progress = [];
   let active = 0, peak = 0, written = 0;
   const result = await enrichMalEntries(list,{
@@ -256,11 +257,11 @@ test('background enrichment runs at most five jobs per batch, with a one-second 
     sleep:async ms=>{waits.push({ms,written,lookups:lookups.length});},
     onBatch:items=>batches.push(items),onProgress:value=>progress.push(value),
   });
-  assert.equal(peak,5);
+  assert.equal(peak,3);
   assert.deepEqual(lookups,list.map(item=>item.malId));
-  assert.deepEqual(waits,[{ms:1000,written:5,lookups:5},{ms:1000,written:10,lookups:10}]);
-  assert.deepEqual(batches.map(items=>items.length),[5,5,1]);
-  assert.deepEqual(result,{updated:11,failed:[],remaining:0,cancelled:false,paused:false});
+  assert.deepEqual(waits,[{ms:2000,written:3,lookups:3},{ms:2000,written:6,lookups:6},{ms:2000,written:9,lookups:9}]);
+  assert.deepEqual(batches.map(items=>items.length),[3,3,3,2]);
+  assert.deepEqual(enrichmentCounts(result),{updated:11,failed:[],remaining:0,cancelled:false,paused:false});
   assert.equal(progress.at(-1).completed,11);assert.equal(progress.at(-1).stage,'done');
   assert.ok(batches.flat().every(item=>item.note==='Do not touch.' && item.group==='Liked' && item.malScore===null && item.title.startsWith('XML anime')));
 });
@@ -278,27 +279,27 @@ test('pending/failed and legacy missing details resume from saved rows without X
   assert.equal(noArt.updated,1);
 });
 
-test('metadata outages pause after a batch and leave all XML data intact and resumable', async () => {
+test('a failed Jikan batch does not abandon the rest of the list or alter saved XML data', async () => {
   const list=missingDetails(12), stored=new Map(list.map(item=>[item.id,item]));
   const original=structuredClone(list),lookups=[];
-  const result=await enrichMalEntries(list,{lookup:async id=>{lookups.push(id);throw new Error('Jikan offline');},update:async(item,details)=>{const row=await updatedMetadata(item,details);stored.set(row.id,row);return row;},sleep:()=>{throw new Error('No next batch');}});
-  assert.equal(result.paused,true);assert.equal(result.failed.length,5);assert.equal(result.remaining,7);assert.equal(result.updated,0);
-  assert.equal(lookups.length,5);assert.equal(stored.size,12);
+  const result=await enrichMalEntries(list,{lookup:async id=>{lookups.push(id);throw new Error('Jikan offline');},update:async(item,details)=>{const row=await updatedMetadata(item,details);stored.set(row.id,row);return row;},sleep:async ms=>assert.equal(ms,2000)});
+  assert.equal(result.paused,false);assert.equal(result.failed.length,12);assert.equal(result.remaining,0);assert.equal(result.updated,0);
+  assert.equal(lookups.length,12);assert.equal(stored.size,12);
   assert.deepEqual(list,original,'the runner does not mutate the saved source collection');
   for(const row of stored.values()) {assert.equal(row.malScore,null);assert.equal(row.watchStatus,'Completed');assert.equal(row.group,'Liked');assert.equal(row.note,'Do not touch.');}
-  assert.equal([...stored.values()].filter(item=>item.metadataState==='failed').length,5);
+  assert.equal([...stored.values()].filter(item=>item.metadataState==='failed').length,12);
   const resumed=await enrichMalEntries([...stored.values()],{lookup:async id=>metadata(id),update:updatedMetadata,sleep:async()=>{}});
   assert.equal(resumed.updated,12);assert.equal(resumed.failed.length,0);
 });
 
-test('404s stay individual, while permission/rate-limit failures pause further background batches', async () => {
+test('404s stay individual, while Supabase write failures visibly pause further background batches', async () => {
   const list=missingDetails(6);
-  const missing=await enrichMalEntries(list,{lookup:async()=>{throw Object.assign(new Error('Not found'),{status:404});},update:updatedMetadata,sleep:async ms=>assert.equal(ms,1000)});
+  const missing=await enrichMalEntries(list,{lookup:async()=>{throw Object.assign(new Error('Not found'),{status:404});},update:updatedMetadata,sleep:async ms=>assert.equal(ms,2000)});
   assert.equal(missing.failed.length,6);assert.equal(missing.remaining,0);assert.equal(missing.paused,false);
   for(const error of [{status:429},{status:503},{code:'42501'},{code:'PGRST301'}]) {
     let calls=0;
     const result=await enrichMalEntries(list,{lookup:async id=>{calls++;return metadata(id);},update:async()=>{throw Object.assign(new Error('Denied or busy'),error);},sleep:()=>{throw new Error('Must not start another batch');}});
-    assert.equal(result.paused,true);assert.equal(calls,5);assert.equal(result.remaining,1);assert.equal(result.updated,0);assert.equal(result.failed.length,5);
+    assert.equal(result.paused,true);assert.equal(calls,3);assert.equal(result.remaining,3);assert.equal(result.updated,0);assert.equal(result.failed.length,3);assert.match(result.pauseReason,/Supabase/);
   }
 });
 
@@ -306,13 +307,13 @@ test('pausing aborts queued/in-flight metadata lookups without reporting them as
   const controller=new AbortController();let started;
   const ready=new Promise(resolve=>{started=resolve;});let calls=0,writes=0;
   const promise=enrichMalEntries(missingDetails(11),{signal:controller.signal,lookup:(_id,signal)=>new Promise((_resolve,reject)=>{
-    if(++calls===5) started();
+    if(++calls===3) started();
     signal.addEventListener('abort',()=>reject(signal.reason),{once:true});
   }),update:async()=>{writes++;},sleep:()=>{throw new Error('No next batch');}});
   await ready;controller.abort();
   const result=await promise;
-  assert.equal(calls,5);assert.equal(writes,0);
-  assert.deepEqual(result,{updated:0,failed:[],remaining:11,cancelled:true,paused:false});
+  assert.equal(calls,3);assert.equal(writes,0);
+  assert.deepEqual(enrichmentCounts(result),{updated:0,failed:[],remaining:11,cancelled:true,paused:false});
 });
 
 test('pausing waits for in-flight metadata writes and counts their confirmed results honestly', async () => {
@@ -320,19 +321,19 @@ test('pausing waits for in-flight metadata writes and counts their confirmed res
   const ready=new Promise(resolve=>{started=resolve;}),gate=new Promise(resolve=>{release=resolve;});
   let writes=0;const batches=[];
   const promise=enrichMalEntries(missingDetails(11),{signal:controller.signal,lookup:async id=>metadata(id),update:async(item,details)=>{
-    if(++writes===5) started();
+    if(++writes===3) started();
     await gate;return updatedMetadata(item,details);
   },onBatch:rows=>batches.push(rows),sleep:()=>{throw new Error('No next batch');}});
   await ready;controller.abort();release();
   const result=await promise;
-  assert.equal(writes,5);assert.equal(batches[0].length,5);
-  assert.deepEqual(result,{updated:5,failed:[],remaining:6,cancelled:true,paused:false});
+  assert.equal(writes,3);assert.equal(batches[0].length,3);
+  assert.deepEqual(enrichmentCounts(result),{updated:3,failed:[],remaining:8,cancelled:true,paused:false});
 });
 
-test('cancellation during the inter-batch pause prevents the next five lookups', async () => {
+test('cancellation during the inter-batch pause prevents the next three lookups', async () => {
   const controller=new AbortController();let calls=0;
-  const result=await enrichMalEntries(missingDetails(11),{signal:controller.signal,lookup:async id=>{calls++;return metadata(id);},update:updatedMetadata,sleep:async(ms,signal)=>{assert.equal(ms,1000);controller.abort();signal.throwIfAborted();}});
-  assert.equal(calls,5);assert.equal(result.updated,5);assert.equal(result.remaining,6);assert.equal(result.cancelled,true);
+  const result=await enrichMalEntries(missingDetails(11),{signal:controller.signal,lookup:async id=>{calls++;return metadata(id);},update:updatedMetadata,sleep:async(ms,signal)=>{assert.equal(ms,2000);controller.abort();signal.throwIfAborted();}});
+  assert.equal(calls,3);assert.equal(result.updated,3);assert.equal(result.remaining,8);assert.equal(result.cancelled,true);
   const stopped=new AbortController();stopped.abort();
   assert.throws(()=>waitForMalBatch(1000,stopped.signal),{name:'AbortError'});
   const waiting=new AbortController(),pause=waitForMalBatch(1000,waiting.signal);waiting.abort();
@@ -340,7 +341,7 @@ test('cancellation during the inter-batch pause prevents the next five lookups',
 });
 
 
-test('five-entry enrichment batches still obey the shared Jikan per-request limiter', async () => {
+test('three-entry enrichment batches space every Jikan request at least two seconds apart', async () => {
   let clock=0;const starts=[],batchWaits=[];
   const api=createJikanClient({now:()=>clock,sleep:async ms=>{clock+=ms;},fetchImpl:async url=>{
     const id=Number(url.pathname.split('/').pop());starts.push(clock);
@@ -348,6 +349,73 @@ test('five-entry enrichment batches still obey the shared Jikan per-request limi
   }});
   const result=await enrichMalEntries(missingDetails(11),{lookup:api.animeDetails,update:updatedMetadata,sleep:async ms=>{batchWaits.push(ms);clock+=ms;}});
   assert.equal(result.updated,11);
-  assert.deepEqual(batchWaits,[1000,1000]);
-  assert.deepEqual(starts,Array.from({length:11},(_,i)=>i*1100),'batch scheduling must not turn into five unthrottled requests each second');
+  assert.deepEqual(batchWaits,[2000,2000,2000]);
+  assert.deepEqual(starts,Array.from({length:11},(_,i)=>i*2000),'each individual request must have a two-second gap, not just each batch');
+});
+
+test('Retry missing posters includes failed, pending, ready-without-art and legacy entries, but skips existing artwork', async () => {
+  const list=missingDetails(5),lookups=[];
+  [list[0].metadataState,list[1].metadataState,list[2].metadataState,list[3].metadataState]=['failed','pending','ready',null];
+  list[4].poster=metadata(list[4].malId).poster;
+  assert.equal(needsAnimeMetadata(list[2]),false,'a manual poster retry must not rely on the old ready marker');
+  assert.equal(needsAnimePoster(list[2]),true);
+  const result=await enrichMalEntries([...list,{...list[0],id:'no-mal-id',malId:null},{...list[0],id:null},{...list[0],id:'movie',type:'Movies'}],{
+    postersOnly:true,lookup:async id=>{lookups.push(id);return metadata(id);},update:updatedMetadata,sleep:async ms=>assert.equal(ms,2000),
+  });
+  assert.deepEqual(lookups,list.slice(0,4).map(item=>item.malId));
+  assert.equal(result.posters,4);assert.equal(result.updated,4);assert.equal(result.failed.length,0);
+});
+
+test('each fetched poster is written and emitted immediately even when the other two jobs are stalled', async () => {
+  const list=missingDetails(3),pending=new Map(),writes=[],emitted=[],batches=[];
+  let emittedFirst,firstBatchReady;
+  const firstSaved=new Promise(resolve=>{emittedFirst=resolve;}),ready=new Promise(resolve=>{firstBatchReady=resolve;});
+  const task=enrichMalEntries(list,{postersOnly:true,lookup:id=>new Promise(resolve=>{pending.set(id,resolve);if(pending.size===3) firstBatchReady();}),
+    update:async(item,details)=>{writes.push(item.malId);return updatedMetadata(item,details);},
+    onItem:item=>{emitted.push(item);emittedFirst();},onBatch:rows=>batches.push(rows),
+  });
+  await ready;pending.get(list[0].malId)(metadata(list[0].malId));await firstSaved;
+  assert.deepEqual(writes,[list[0].malId]);assert.equal(emitted.length,1);assert.equal(emitted[0].poster,metadata(list[0].malId).poster);
+  assert.equal(batches.length,0,'displaying/persisting a poster must not wait for the other two batch members');
+  for(const item of list.slice(1)) pending.get(item.malId)(metadata(item.malId));
+  const result=await task;assert.equal(result.posters,3);assert.equal(batches.length,1);
+});
+
+test('a complete batch of exhausted Jikan rate-limit failures does not stop later poster batches', async () => {
+  const list=missingDetails(6),progress=[];
+  const result=await enrichMalEntries(list,{postersOnly:true,lookup:async id=>{
+    if(id<1003) throw Object.assign(new Error('HTTP 429 after retries'),{status:429});
+    return metadata(id);
+  },update:updatedMetadata,onProgress:value=>progress.push(value),sleep:async()=>{}});
+  assert.equal(result.posters,3);assert.equal(result.failed.length,3);assert.equal(result.updated,3);assert.equal(result.remaining,0);assert.equal(result.paused,false);
+  assert.ok(progress.some(value=>value.stage==='error' && /Jikan: HTTP 429/.test(value.lastFailure.message)));
+});
+
+test('413-poster recovery regression re-fetches exact IDs, retries 429s, saves one by one and does not depend on XML', async () => {
+  const list=missingDetails(413),original=structuredClone(list),stored=new Map(list.map(item=>[item.id,item]));
+  for(const item of list.slice(0,5)) item.metadataState='failed';
+  let clock=0;const attempts=new Map(),starts=[],committed=[];
+  const api=createJikanClient({now:()=>clock,sleep:async ms=>{clock+=ms;},fetchImpl:async(url,options)=>{
+    assert.match(url.pathname,/^\/v4\/anime\/\d+$/);assert.equal(options.cache,'no-store');
+    const id=Number(url.pathname.split('/').pop()),attempt=(attempts.get(id)||0)+1;attempts.set(id,attempt);starts.push(clock);
+    if(id<1005 && attempt===1) return new Response('',{status:429,headers:{'Retry-After':'3'}});
+    return Response.json({data:{mal_id:id,title:`Anime ${id}`,images:{jpg:{large_image_url:metadata(id).poster}}}});
+  }});
+  const result=await enrichMalEntries(list,{postersOnly:true,lookup:api.animeDetails,update:async(item,details)=>{
+    const saved=await updatedMetadata(item,details);stored.set(item.id,saved);return saved;
+  },onItem:item=>{assert.ok(stored.get(item.id).poster,'the UI callback follows a confirmed save');committed.push(item.malId);},sleep:async ms=>{assert.equal(ms,2000);clock+=ms;}});
+  assert.equal(result.posters,413);assert.equal(result.failed.length,0);assert.equal(result.remaining,0);assert.equal(committed.length,413);
+  assert.equal(attempts.size,413);assert.equal(starts.length,418);
+  assert.ok(starts.slice(1).every((start,i)=>start-starts[i]>=2000),'also space retries at least two seconds apart');
+  assert.ok([...stored.values()].every(item=>item.poster && item.metadataState==='ready'));
+  assert.deepEqual(list.map(item=>[item.malScore,item.watchStatus,item.note,item.title]),original.map(item=>[item.malScore,item.watchStatus,item.note,item.title]),'poster recovery never changes personal XML fields');
+});
+
+test('a Jikan response with no poster is reported honestly and remains eligible for a later explicit retry', async () => {
+  const [item]=missingDetails(1);let saved;
+  const first=await enrichMalEntries([item],{postersOnly:true,lookup:async id=>({...metadata(id),poster:''}),update:updatedMetadata,onItem:row=>{saved=row;}});
+  assert.equal(first.updated,1);assert.equal(first.posters,0);assert.equal(first.withoutPoster.length,1);assert.equal(needsAnimePoster(saved),true);
+  assert.equal(saved.metadataState,'ready');
+  const second=await enrichMalEntries([saved],{postersOnly:true,lookup:async id=>metadata(id),update:updatedMetadata});
+  assert.equal(second.posters,1);assert.equal(second.withoutPoster.length,0);
 });

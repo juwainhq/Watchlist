@@ -1,7 +1,7 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {ArrowDownToLine, Check, FileUp, LoaderCircle} from 'lucide-react';
+import {ArrowDownToLine, Check, FileUp, LoaderCircle, RotateCw} from 'lucide-react';
 import {DEFAULT_MAL_IMPORT_SCOPE, MAX_MAL_FILE_SIZE, parseMalXml, planMalImport, importMalEntries, enrichMalEntries} from './malImport.js';
-import {needsAnimeMetadata} from './anime.js';
+import {needsAnimeMetadata, needsAnimePoster} from './anime.js';
 import {links} from './links';
 
 function ImportProgress({label,progress,unit}) {
@@ -25,16 +25,24 @@ export default function MalImport({disabled,titlesReady,titles,onStart,onFinish,
   const [detailsProgress,setDetailsProgress] = useState(null);
   const [detailsReport,setDetailsReport] = useState(null);
   const [detailsError,setDetailsError] = useState('');
+  const [postersOnly,setPostersOnly] = useState(false);
+  const [now,setNow] = useState(Date.now);
   const controller = useRef(null), detailsController = useRef(null);
   const generation = useRef(0), active = useRef(true), reportRef = useRef(null);
   const working = running || enriching;
   const plan = useMemo(() => parsed ? planMalImport(parsed,scope) : null,[parsed,scope]);
   const pendingDetails = titles.filter(needsAnimeMetadata).length;
+  const missingPosters = titles.filter(needsAnimePoster).length;
   useEffect(() => {
     active.current = true;
     return () => {active.current = false; generation.current++; controller.current?.abort(); detailsController.current?.abort();};
   },[]);
   useEffect(() => {if (report) reportRef.current?.focus();},[report]);
+  useEffect(() => {
+    if (!enriching) return;
+    const timer = setInterval(()=>setNow(Date.now()),1000);
+    return () => clearInterval(timer);
+  },[enriching]);
 
   async function chooseFile(e) {
     const file = e.target.files?.[0], current = ++generation.current;
@@ -46,12 +54,12 @@ export default function MalImport({disabled,titlesReady,titles,onStart,onFinish,
     catch(e) {if (active.current && current === generation.current) setError(e.message);}
     finally {if (active.current && current === generation.current) setReading(false);}
   }
-  async function startDetails(items) {
-    if (detailsController.current || !items.some(needsAnimeMetadata)) return;
+  async function startDetails(items,onlyPosters = false) {
+    if (detailsController.current || !items.some(onlyPosters ? needsAnimePoster : needsAnimeMetadata)) return;
     const abort = new AbortController();detailsController.current = abort;
-    setEnriching(true);setPausing(false);setDetailsError('');setDetailsReport(null);
+    setPostersOnly(onlyPosters);setNow(Date.now());setEnriching(true);setPausing(false);setDetailsProgress(null);setDetailsError('');setDetailsReport(null);
     try {
-      const result = await enrichMalEntries(items,{signal:abort.signal,onProgress:value=>{if (active.current) setDetailsProgress(value);},onBatch:records=>{if (active.current) onEnriched(records);}});
+      const result = await enrichMalEntries(items,{signal:abort.signal,postersOnly:onlyPosters,onProgress:value=>{if (active.current) setDetailsProgress(value);},onItem:record=>{if (active.current) onEnriched([record]);}});
       if (active.current) setDetailsReport(result);
     } catch(e) {if (active.current) setDetailsError(e.message || 'Background details paused. Your titles are already saved.');}
     finally {detailsController.current = null;if (active.current) {setEnriching(false);onDetailsFinished();}}
@@ -73,8 +81,14 @@ export default function MalImport({disabled,titlesReady,titles,onStart,onFinish,
   }
   const skipped = plan ? Object.values(plan.skipped).reduce((sum,n)=>sum+n,0) : 0;
   const complete = report && !report.failed.length && !report.remaining && !report.cancelled;
+  const seconds = Math.max(0,Math.ceil(((detailsProgress?.retryAt || 0) - now) / 1000));
+  const workerStatus = detailsProgress?.message || 'Preparing the next three-title batch…';
   return <section className="admin-panel mal-import-panel" aria-labelledby="mal-import-heading">
     <div className="mal-import-heading"><div className="mal-import-icon"><ArrowDownToLine size={21} aria-hidden="true"/></div><div><h2 id="mal-import-heading">Bring your anime along.</h2><p>Save your MAL XML titles first. Posters and details fill in afterwards.</p></div><button type="button" className="admin-primary" aria-expanded={open} aria-controls="mal-import-content" disabled={disabled || working} onClick={()=>setOpen(value=>!value)}>{open ? 'Hide import' : 'Sync from MAL'} <FileUp size={15}/></button></div>
+    <div className="mal-poster-retry" aria-labelledby="poster-retry-heading">
+      <div><h3 id="poster-retry-heading">Recover anime artwork</h3><p id="poster-retry-help">{titlesReady ? `${missingPosters} anime with a MAL ID still need a poster.` : 'Loading saved anime…'} No XML upload needed. Includes previously failed or “ready” entries without artwork.</p></div>
+      <button type="button" className="admin-primary" aria-describedby="poster-retry-help" disabled={disabled || working || !titlesReady || !missingPosters} onClick={()=>void startDetails(titles,true)}><RotateCw size={15} aria-hidden="true"/> Retry missing posters ({missingPosters})</button>
+    </div>
     {open && <div id="mal-import-content" className="mal-import-content">
       <p className="mal-import-intro">Titles, scores and watch statuses are saved directly from XML in fast database batches. Jikan never holds up the title import.</p>
       <ol className="mal-import-steps"><li><a href="https://myanimelist.net/panel.php?go=export" target="_blank" rel="noreferrer">Export your anime list from MAL ↗</a></li><li>Unzip/decompress the download, then choose its <strong>.xml</strong> file below.</li><li>Import your titles. Keep this admin tab open while background artwork loads, or resume missing details later.</li></ol>
@@ -99,13 +113,25 @@ export default function MalImport({disabled,titlesReady,titles,onStart,onFinish,
       {report && <div className={`admin-alert mal-import-report ${complete ? 'success' : ''}`} ref={reportRef} tabIndex={-1} role="status" aria-live="polite" aria-atomic="true">
         <Check size={18} aria-hidden="true"/><div><strong>{complete ? `Title import complete — ${report.items.length} titles saved.` : report.cancelled ? 'Title import stopped.' : 'Some title saves could not be confirmed.'}</strong><p>{report.added} added · {report.updated} updated · {report.unchanged} unchanged · {report.failed.length} not confirmed · {report.remaining} not attempted.</p>{report.failed.slice(0,3).map(item=><p className="mal-import-failure" key={item.malId}>{item.title}: {item.message}</p>)}{!complete && <p>An interrupted response may still have saved its batch. Re-import the XML safely to check and retry; existing MAL IDs will not be duplicated.</p>}<a href={links.collection('Anime')} target="_blank" rel="noreferrer">View Anime in a new tab ↗</a></div>
       </div>}
-      {(pendingDetails > 0 || detailsProgress) && <div className="mal-import-progress mal-details-progress">
-        {detailsProgress ? <ImportProgress label="Step 2 · Background posters & details" progress={detailsProgress} unit="checked"/> : <h3>Posters &amp; details can resume</h3>}
-        {enriching ? <><p role="status" aria-live="polite"><LoaderCircle size={15} className="spin"/>{detailsProgress?.stage === 'waiting' ? 'Pausing one second before the next batch…' : 'Loading missing metadata in batches of five…'}</p><button type="button" className="signout" disabled={pausing} onClick={()=>{setPausing(true);detailsController.current?.abort();}}>{pausing ? 'Pausing — confirming in-flight metadata writes…' : 'Pause background details'}</button></> : pendingDetails > 0 && <button type="button" className="admin-primary" disabled={disabled || running || !titlesReady} onClick={()=>void startDetails(titles)}>Resume missing details ({pendingDetails})</button>}
-        <p className="mal-import-help">Title import does not wait for this step. Batches contain at most 5 titles, with a 1-second pause between batches and Jikan’s shared per-request throttle. Keep this tab open; closing or signing out pauses enrichment, not saved data. Resume here later without uploading XML again.</p>
-      </div>}
-      {detailsError && <div className="admin-alert error" role="alert">{detailsError} Your titles are already saved. Resume missing details to retry.</div>}
-      {detailsReport && <div className="admin-alert mal-details-report" role="status"><strong>{detailsReport.cancelled || detailsReport.paused ? 'Background details paused.' : detailsReport.failed.length ? 'Background details finished with some unavailable metadata.' : 'Background details complete.'}</strong><p>{detailsReport.updated} enriched · {detailsReport.failed.length} failed · {detailsReport.remaining} not attempted. Title data is unaffected.</p>{detailsReport.failed.slice(0,3).map(item=><p className="mal-import-failure" key={item.malId}>{item.title}: {item.message}</p>)}</div>}
+    </div>}
+    {(pendingDetails > 0 || detailsProgress) && <div className="mal-import-progress mal-details-progress">
+      {detailsProgress ? <ImportProgress label={postersOnly ? 'Missing poster recovery' : 'Step 2 · Background posters & details'} progress={detailsProgress} unit="checked"/> : <h3>Posters &amp; details can resume</h3>}
+      {enriching ? <>
+        <p role="status" aria-live="polite"><LoaderCircle size={15} className="spin"/>{workerStatus}{seconds > 0 && ` Retrying/continuing in ${seconds}s.`}{detailsProgress?.title && ` — ${detailsProgress.title}`}</p>
+        <p className="mal-import-help">Batch {detailsProgress?.batch || 1} / {detailsProgress?.batches || 1} · <strong>{detailsProgress?.posters || 0} posters saved</strong> · {detailsProgress?.failed || 0} failed. Each fetched result is saved immediately.</p>
+        <button type="button" className="signout" disabled={pausing} onClick={()=>{setPausing(true);detailsController.current?.abort();}}>{pausing ? 'Pausing — confirming in-flight metadata writes…' : 'Pause background details'}</button>
+      </> : pendingDetails > 0 && <button type="button" className="signout" disabled={disabled || running || !titlesReady} onClick={()=>void startDetails(titles)}>Resume missing details ({pendingDetails})</button>}
+      {detailsProgress?.lastFailure && enriching && <p className="mal-live-error" role="alert">{detailsProgress.lastFailure.title}: {detailsProgress.lastFailure.message} Successfully saved posters are kept; other titles continue unless Supabase cannot save.</p>}
+      <p className="mal-import-help">Three-title batches. Every Jikan request, including retries, is spaced at least 2 seconds apart. Rate limits use backoff/Retry-After; individual Jikan failures do not stop the list. Posters are saved to Supabase one at a time as they arrive, not at the end of a batch.</p>
+      <p className="mal-import-help">Keep this admin tab open. Closing/signing out pauses browser work, not saved progress. Use <strong>Retry missing posters</strong> again to restart safely; titles with a saved poster are skipped.</p>
+    </div>}
+    {detailsError && <div className="admin-alert error" role="alert">{detailsError} Your titles and saved posters are kept. Use Retry missing posters to restart.</div>}
+    {detailsReport && <div className="admin-alert mal-details-report" role="status">
+      <strong>{detailsReport.cancelled || detailsReport.paused ? 'Background details paused.' : detailsReport.failed.length ? 'Background recovery finished with some errors.' : 'Background details complete.'}</strong>
+      <p>{detailsReport.posters} posters saved · {detailsReport.updated} metadata updates saved · {detailsReport.failed.length} failed · {detailsReport.withoutPoster.length} with no poster on Jikan · {detailsReport.remaining} not attempted. Title data is unaffected.</p>
+      {detailsReport.pauseReason && <p className="mal-live-error">{detailsReport.pauseReason}</p>}
+      {detailsReport.failed.slice(0,3).map(item=><p className="mal-import-failure" key={item.malId}>{item.title}: {item.message}</p>)}
+      {detailsReport.withoutPoster.length > 0 && <p>Jikan did not provide artwork for some titles. They remain eligible for Retry missing posters; they are not marked as recovered.</p>}
     </div>}
   </section>;
 }

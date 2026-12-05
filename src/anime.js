@@ -1,3 +1,5 @@
+import {normalizePosterUrl} from './posterUrl.js';
+
 export const watchStatuses = ['Watching', 'Completed', 'On Hold', 'Dropped', 'Plan to Watch'];
 
 export function validMalId(value) {
@@ -33,4 +35,10 @@ export function groupForMalEntry({malScore, watchStatus}) {
 export function needsAnimeMetadata(item) {
   return item?.type === 'Anime' && validMalId(item.malId) && Boolean(item.id)
     && (['pending','failed'].includes(item.metadataState) || (!item.metadataState && (!item.poster || !item.description)));
+}
+
+// Poster recovery is deliberately independent of the old metadata marker:
+// even a previously "ready" response can have had no artwork.
+export function needsAnimePoster(item) {
+  return item?.type === 'Anime' && Boolean(item.id) && validMalId(item.malId) && !normalizePosterUrl(item.poster);
 }

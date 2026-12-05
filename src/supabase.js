@@ -1,7 +1,7 @@
 import {createClient} from '@supabase/supabase-js';
 import {getSiteConfig, hasSupabaseConfig} from './config.js';
 import {normalizePosterUrl} from './posterUrl.js';
-import {validMalId, watchStatuses} from './anime.js';
+import {validMalId, watchStatuses, needsAnimePoster} from './anime.js';
 
 const toDbType = {'TV Shows':'TV Show', 'K-Dramas':'K-Drama', Movies:'Movie', Anime:'Anime'};
 const fromDbType = Object.fromEntries(Object.entries(toDbType).map(([ui,db])=>[db,ui]));
@@ -105,21 +105,47 @@ export async function saveMalBatch(inputs) {
 
 // Phase two is UPDATE-only and touches metadata columns, never title, category,
 // personal score, watch status or notes. A deleted title cannot be recreated.
-export async function updateAnimeMetadata(client, item, details) {
+export const MAL_METADATA_SAVE_TIMEOUT = 30000;
+export async function updateAnimeMetadata(client, item, details, {timeout = MAL_METADATA_SAVE_TIMEOUT} = {}) {
   if (item?.type !== 'Anime' || typeof item.id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(item.id) || !validMalId(item.malId)) throw new Error('Invalid saved anime.');
   let values = {mal_metadata_state:'failed'};
   if (details) {
     if (Number(details.malId) !== Number(item.malId)) throw new Error('Jikan returned a different MAL ID.');
-    const normalized = normalizeTitle({...item, ...details, title:item.title, type:'Anime', group:item.group, malScore:item.malScore, watchStatus:item.watchStatus, note:item.note || ''});
+    // Metadata recovery must not depend on validating an old personal score,
+    // category or note. Validate only the columns this UPDATE actually writes.
     values = {mal_metadata_state:'ready'};
-    for (const [field,column] of Object.entries({poster:'poster_url',description:'description',genre:'genre',year:'release_year'})) {
-      if (!item[field] && normalized[column]) values[column] = normalized[column];
+    const poster = normalizePosterUrl(details.poster);
+    if (!normalizePosterUrl(item.poster) && poster && poster.length <= 1000) values.poster_url = poster;
+    for (const [field,column,max] of [['description','description',5000],['genre','genre',1000],['year','release_year',20]]) {
+      if (!item[field] && typeof details[field] === 'string' && details[field].trim()) values[column] = details[field].trim().slice(0,max);
     }
-    if ((item.rating == null || item.rating === '') && normalized.mal_rating != null) values.mal_rating = normalized.mal_rating;
+    const rating = details.rating === '' || details.rating == null ? null : Number(details.rating);
+    if ((item.rating == null || item.rating === '') && Number.isFinite(rating) && rating >= 0 && rating <= 10) values.mal_rating = rating;
   }
-  const {data,error} = await client.from('shows').update(values).eq('id',item.id).eq('mal_id',Number(item.malId)).eq('type','Anime').select('*').maybeSingle();
-  if (error) throw error;
+  const write = expectedPoster => {
+    let request = client.from('shows').update(values).eq('id',item.id).eq('mal_id',Number(item.malId)).eq('type','Anime');
+    // A second tab may have saved/customized artwork since this snapshot.
+    // Compare the stored value atomically rather than replacing newer artwork.
+    if (values.poster_url) request = request.eq('poster_url',expectedPoster);
+    return request.select('*').abortSignal(AbortSignal.timeout(timeout)).maybeSingle();
+  };
+  let {data,error,status} = await write('');
+  if (error) throw Object.assign(error,{status});
+  if (!data && values.poster_url) {
+    const current = await client.from('shows').select('*').eq('id',item.id).eq('mal_id',Number(item.malId)).eq('type','Anime').abortSignal(AbortSignal.timeout(timeout)).maybeSingle();
+    if (current.error) throw Object.assign(current.error,{status:current.status});
+    if (current.data?.id === item.id && current.data.mal_id === Number(item.malId)) {
+      if (normalizePosterUrl(current.data.poster_url)) return fromShow(current.data);
+      // Legacy malformed URLs normalize to an empty poster too. Replace one
+      // only if its exact raw value still matches; never overwrite a new URL.
+      if (typeof current.data.poster_url === 'string' && current.data.poster_url !== '') {
+        ({data,error,status} = await write(current.data.poster_url));
+        if (error) throw Object.assign(error,{status});
+      }
+    }
+  }
   if (!data || data.id !== item.id || data.mal_id !== Number(item.malId)) throw new Error('This anime was not updated. It may have been deleted, or admin access may have changed.');
+  if (values.poster_url && !normalizePosterUrl(data.poster_url)) throw new Error('Supabase did not confirm the poster URL was saved. Retry missing posters to check it.');
   return fromShow(data);
 }
 export async function enrichMalTitle(item, details) {
@@ -141,14 +167,14 @@ export async function deleteTitle(id) {
   return deleteShow(client, id);
 }
 
-// Public collections poll only while managed artwork is pending, and only in
-// visible tabs. This lets saved posters appear without generating a second
-// hundreds-title Jikan queue in the public grid.
-export function observeShows(load,onData,onError,{pollForMetadata = false,pollInterval = 10000,schedule = setTimeout,cancel = clearTimeout,eventTarget = globalThis.window,isVisible = () => !globalThis.document?.hidden} = {}) {
-  let active = true, loading = false, timer, pending = false;
+// Public collections poll while managed artwork is pending or a saved Anime
+// poster is still missing, and only in visible tabs. Idle polls back off. Saved
+// posters appear without a second hundreds-title Jikan queue in the public grid.
+export function observeShows(load,onData,onError,{pollForMetadata = false,pollInterval = 10000,maxPollInterval = 60000,schedule = setTimeout,cancel = clearTimeout,eventTarget = globalThis.window,isVisible = () => !globalThis.document?.hidden} = {}) {
+  let active = true, loading = false, timer, pending = false, delay = pollInterval, signature;
   function arm() {
     if (timer != null) cancel(timer);
-    if (active && pollForMetadata && pending) timer = schedule(() => { timer = null; if (isVisible()) refresh(); else arm(); },pollInterval);
+    if (active && pollForMetadata && pending) timer = schedule(() => { timer = null; if (isVisible()) refresh(); else arm(); },delay);
   }
   async function refresh() {
     if (!active || loading) return;
@@ -156,13 +182,22 @@ export function observeShows(load,onData,onError,{pollForMetadata = false,pollIn
     loading = true;
     try {
       const items = await load();
-      if (active) { pending = items.some(item=>item.type === 'Anime' && item.metadataState === 'pending'); onData(items); }
-    } catch (error) { if (active) onError(error); }
+      if (active) {
+        // Explicit retries also cover failed/ready records with no poster, so
+        // don't stop watching just because their old marker isn't pending.
+        pending = items.some(item=>needsAnimePoster(item) || (item.type === 'Anime' && item.metadataState === 'pending'));
+        const next = JSON.stringify(items.filter(item=>item.type === 'Anime').map(item=>[item.id,item.poster,item.metadataState]));
+        delay = next === signature ? Math.min(maxPollInterval,delay * 2) : pollInterval;
+        signature = next;
+        onData(items);
+      }
+    } catch (error) { delay = Math.min(maxPollInterval,delay * 2); if (active) onError(error); }
     finally { loading = false; arm(); }
   }
   refresh();
-  eventTarget?.addEventListener('focus',refresh);
-  return () => { active = false; if (timer != null) cancel(timer); eventTarget?.removeEventListener('focus',refresh); };
+  const onFocus = () => {signature = undefined; delay = pollInterval; refresh();};
+  eventTarget?.addEventListener('focus',onFocus);
+  return () => { active = false; if (timer != null) cancel(timer); eventTarget?.removeEventListener('focus',onFocus); };
 }
 export function subscribeTitles(onData,onError,options) {
   return observeShows(async () => { const {client} = await getServices(); return listShows(client); },onData,onError,options);

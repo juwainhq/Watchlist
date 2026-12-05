@@ -27,11 +27,11 @@ function PosterArtwork({title, type, year, malId, metadataState, poster, group, 
     else { setState('loading'); setLookup(true); }
   }
   return <div className="poster-wrap" data-poster-state={state}>
-    <div className="poster-fallback" role="img" aria-label={`${title}: ${state === 'queued' ? 'Artwork queued' : state === 'loading' ? 'Loading poster' : 'Poster unavailable'}`} aria-hidden={state === 'ready'}>
+    <div className="poster-fallback" role="img" aria-label={`${title}: ${state === 'queued' ? 'Poster pending' : state === 'loading' ? 'Loading poster' : 'Poster unavailable'}`} aria-hidden={state === 'ready'}>
       <span className="poster-placeholder-kicker">THE WATCHLIST</span>
       <Clapperboard size={30} aria-hidden="true"/>
       <span className="poster-placeholder-title">{title}</span>
-      <small>{state === 'queued' ? 'Artwork queued…' : state === 'loading' ? 'Loading artwork…' : 'Poster unavailable'}</small>
+      <small>{state === 'queued' ? 'Poster pending · retry in Admin' : state === 'loading' ? 'Loading artwork…' : 'Poster unavailable'}</small>
     </div>
     {src && <img key={src} className="poster-image" src={src} alt={`${title} poster`} width="500" height="750" loading="eager" decoding="async" fetchPriority={priority ? 'high' : 'auto'} referrerPolicy="no-referrer" aria-hidden={state !== 'ready'} data-loaded={state === 'ready'} onLoad={()=>setState('ready')} onError={imageFailed}/>}
     {group === 'Favorites' && <span className="poster-heart"><Heart size={13} fill="currentColor"/></span>}

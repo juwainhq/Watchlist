@@ -90,3 +90,11 @@
 .mal-details-progress h3 { font-size: 13px; margin: 0 0 12px; }
 .mal-details-report { display: block; background: rgba(130, 160, 90, .07); border: 1px solid rgba(160, 187, 132, .2); color: #c3d3b0; }
 .mal-details-report p { margin: 7px 0 0; line-height: 1.7; overflow-wrap: anywhere; }
+
+/* Poster recovery is available without opening/uploading an XML export. */
+.mal-poster-retry { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; border-top: 1px solid #404c34; margin-top: 20px; padding-top: 20px; }
+.mal-poster-retry > div { flex: 1 1 230px; min-width: 0; }
+.mal-poster-retry h3 { font-size: 14px; color: #e0eccc; margin: 0 0 7px; }
+.mal-poster-retry p { color: #a3af97; font-size: 11px; line-height: 1.7; margin: 0; }
+.mal-poster-retry button { white-space: normal; max-width: 100%; gap: 8px; }
+.mal-details-progress .mal-live-error, .mal-details-report .mal-live-error, .mal-details-report .mal-import-failure { color: #efc0af; overflow-wrap: anywhere; }
