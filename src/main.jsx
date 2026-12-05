@@ -74,7 +74,7 @@ function App(){
       reserve any space. Desktop keeps the original persistent sidebar. */}
   {(!isMobile || isOpen) && <aside id="library-navigation" ref={sidebarRef} className={`sidebar${isOpen ? ' is-open' : ''}`} style={isMobile ? {display:'flex',position:'fixed',top:0,left:0,bottom:0,width:'min(300px, calc(100vw - 48px))',height:'100dvh',zIndex:1001} : undefined} role={isOpen ? 'dialog' : undefined} aria-label="Library navigation" aria-modal={isOpen ? true : undefined} tabIndex={isOpen ? -1 : undefined}>
    <button type="button" className="mobile-menu-close" style={isMobile ? {display:'grid'} : undefined} onClick={closeMenu} aria-label="Close navigation menu"><X size={20} aria-hidden="true"/></button>
-   <div className="brand"><div className="brand-icon"><Bookmark size={18} strokeWidth={1.5} fill="none"/></div><div><strong>the watchlist<span>.</span></strong><small>A PERSONAL COLLECTION</small></div></div>
+   <div className="brand"><div className="brand-icon"><Bookmark size={24} strokeWidth={1.5} fill="none"/></div><div><strong>the watchlist<span>.</span></strong><small>A PERSONAL COLLECTION</small></div></div>
    <div className="side-label">YOUR LIBRARY</div>
    <nav className="side-nav" aria-label="Your library">
     {tabs.map((t,i) => {const Icon=typeIcons[t]; return <button key={t} className={tab===t?'active':''} aria-label={`${t} (${count(t)} titles)`} title={t} aria-pressed={tab===t} onClick={()=>changeTab(t)}><Icon size={17}/><span>{t}</span><span className="side-count">{count(t)}</span></button>})}
