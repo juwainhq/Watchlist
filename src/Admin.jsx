@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {ArrowLeft, Bookmark, Check, Clapperboard, ExternalLink, Film, Heart, LoaderCircle, LockKeyhole, LogOut, Search, Sparkles, Trash2} from 'lucide-react';
+import {ArrowLeft, Bookmark, Check, Clapperboard, ExternalLink, Film, Heart, LoaderCircle, LockKeyhole, LogOut, Search, Sparkles} from 'lucide-react';
 import {myTakeOptions, publicationMessage} from './categories.js';
 import {links} from './links';
 import {observeAdmin, login as supabaseLogin, logout as supabaseLogout, publishTitle, subscribeTitles, deleteTitle} from './supabase';
@@ -8,6 +8,7 @@ import {searchAnime, animeDetails} from './anilist.js';
 import {contentTypes, ratingSource} from './contentTypes.js';
 import {groupForMalScore, watchStatuses} from './anime.js';
 import MalImport from './MalImport';
+import PublishedTitles from './PublishedTitles';
 
 const empty = {title:'', type:'TV Shows', group:'Favorites', year:'', genre:'', description:'', poster:'', rating:'', note:'', malId:'', malScore:'', watchStatus:''};
 
@@ -184,18 +185,7 @@ export default function Admin() {
           <div className="save-row"><p><i>*</i> Required fields</p><button className="admin-primary" disabled={busy}>{pending === 'publish' ? 'Publishing…' : busy ? 'Working…' : 'Publish to site'} <span>→</span></button></div>
         </section></form>
       </div><aside className="admin-preview"><div className="preview-title"><span>THE PREVIEW</span><span>✳</span></div><p>A LITTLE SNEAK PEEK</p><div className="preview-poster"><Clapperboard size={28}/><span>Your poster will appear here</span>{form.poster && <img key={form.poster} src={form.poster} alt="Poster preview" onError={e=>{e.currentTarget.style.display='none';}}/>}</div><h3>{form.title || 'Your next story'}</h3><div className="preview-meta">{form.year || 'Year'} <span>·</span> {form.genre || 'Genre'}</div><div className="preview-tag">My Take: {myTakeOptions.find(option => option.value === form.group)?.label}</div><div className="preview-divider"/><p className="preview-note">A good collection is made one story at a time.</p><a href={links.home}>View collection <ExternalLink size={13}/></a></aside></div>
-      <section className="admin-panel collection-panel" aria-labelledby="saved-titles-heading">
-        <div className="panel-label"><span>03</span><div><h2 id="saved-titles-heading">Your published titles</h2><p>Manage the titles you’ve saved. Deleting a title removes it from the public collection.</p></div></div>
-        {titlesLoading && <p className="collection-status" role="status">Loading saved titles…</p>}
-        {titlesError && <div className="admin-alert error" role="alert">{titlesError} <button type="button" onClick={()=>setCollectionRevision(x=>x+1)}>Retry</button></div>}
-        {deleteError && <div className="admin-alert error" role="alert">{deleteError}</div>}
-        {deleteMessage && <div className="admin-alert success" role="status"><Check size={15}/>{deleteMessage}</div>}
-        {titles.length > 0 ? <div className="collection-grid">{titles.map(item => <article className="collection-card" key={item.id}>
-          <span className="collection-poster"><Film size={16}/>{item.poster && <img key={item.poster} src={item.poster} alt="" loading="lazy" onError={e=>{e.currentTarget.style.display='none';}}/>}</span>
-          <div className="collection-info"><a href={links.detail(item)}>{item.title}</a><small>{item.year || 'Year unavailable'} · {item.type} → {item.group}</small>{item.type === 'Anime' && <small>{item.malScore ? `My MAL score: ${item.malScore}/10` : 'Unscored'}{item.watchStatus && ` · ${item.watchStatus}`}</small>}</div>
-          <button type="button" className="collection-delete" onClick={()=>remove(item)} disabled={busy || Boolean(deletingId)} aria-label={`Delete ${item.title}`}>{deletingId === item.id ? <LoaderCircle className="spin" size={15}/> : <Trash2 size={15}/>}<span>{deletingId === item.id ? 'Deleting…' : 'Delete'}</span></button>
-        </article>)}</div> : !titlesLoading && !titlesError && <p className="collection-status">No published titles yet. Find one above to add it.</p>}
-      </section>
+      <PublishedTitles titles={titles} loading={titlesLoading} error={titlesError} onRetry={()=>setCollectionRevision(x=>x+1)} onDelete={remove} deletingId={deletingId} busy={busy} deleteError={deleteError} deleteMessage={deleteMessage}/>
       <footer className="admin-footer">THE WATCHLIST <span>✳</span> CURATED WITH CARE <span>©</span> YOUR PERSONAL COLLECTION</footer>
     </main>}
   </div>

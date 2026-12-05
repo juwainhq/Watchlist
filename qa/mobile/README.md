@@ -1,8 +1,8 @@
 # Mobile responsiveness checks
 
 The public collection uses its existing **800px-and-below** breakpoint for the
-hamburger/drawer, horizontal type tabs, card-text wrapping, and safe-area-aware
-16px gutters. Larger viewports retain the original sidebar, colors, typography,
+hamburger/drawer, sticky navigation header, horizontal type tabs, card-text
+wrapping, and safe-area-aware 16px gutters. Larger viewports retain the original sidebar, colors, typography,
 and layout. The mobile grid uses two columns through 560px, three through 680px,
 and four through 800px. A closed mobile sidebar is **not mounted**. While open,
 it is a fixed overlay; mobile-only high-priority rules and minimal inline layout
@@ -12,8 +12,10 @@ styles prevent a legacy sidebar rule from revealing it or reserving a left gap.
 
 `npm test` includes the mobile menu's focus trap, Escape handling, focus return,
 scroll-lock cleanup, desktop-resize cleanup, forced mobile visibility/full-width
-layout, and a stylesheet-scope guard. These checks need no browser or additional
-dependencies.
+layout, sticky-header stacking/anchor offsets, and a stylesheet-scope guard.
+Published-title unit tests cover A–Z ordering, independent/combined filters,
+search normalization, and immutable record/UUID handling. These checks need no
+browser or additional dependencies.
 
 ## Optional browser comparison (Linux sandbox)
 
@@ -73,6 +75,17 @@ versions for before/after comparisons. `npm ci` removes the optional tools again
   unbroken/long card text, one-row scrolling tabs, and selected-tab visibility.
 - All four content types at 320, 560, 600 and 800px; missing/pending posters at
   320, 390 and 768px, including complete titles below the placeholder.
+- Sticky header: scroll to multiple positions (including the bottom) at every
+  mobile width, assert header top=0 and visible hamburger/Admin controls. Use
+  actual taps to open/dismiss the drawer without a scroll jump and follow Admin
+  from the scrolled page. Existing modal overlays must still cover the header.
+- Admin published titles: mock a signed-in test session and all sixteen
+  type/category combinations. Verify A–Z order, search, combined filters,
+  empty/reset states, preserved add-title drafts, and responsive controls at
+  320/390/768/1280px. Locally mocked DELETEs verify cancellation, denied-write
+  preservation, and successful deletion by the original filtered UUID. No real
+  credentials or production rows are used; metadata-provider requests must stay
+  at zero while searching saved titles.
 - Drawer: slide animation, reduced motion, inert background/unmounted closed sidebar,
   focus trapping/return, Escape/backdrop/close-button/category dismissal,
   restored scrolling, desktop resize, and short landscape scrolling.
@@ -91,3 +104,14 @@ The force-hide follow-up was compared against the unmodified branch-source
 snapshot at `595ecf3acf5675e6aba88942a944d9198c9cb5b3` in both deployment modes.
 Capture readiness waits for saved-title counts, artwork, styles and animations
 to settle; comparisons must not mix pre-load and post-load tab geometry.
+
+The published-title tools and sticky-header follow-up were compared against the
+unmodified branch-source snapshot at
+`11fc53cace975b946753d368a1d8237ef441e0ce`, captured separately in
+`results/before-current/` before app changes. Both build and fallback checks
+passed against those captures, with identical sampled public desktop styles and
+geometry and zero significant pixel differences. All mobile sticky-header and
+mocked admin checks passed in both modes, with no page errors, focus warnings,
+metadata-provider searches from saved-title filtering, or production writes.
+The clean-install regression suite passed **121/121** tests; the refreshed
+fallback snapshot (`795bbd82abd3`) matches the clean build's JS and CSS.
