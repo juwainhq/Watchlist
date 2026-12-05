@@ -1,6 +1,6 @@
 import {bundledDetails} from './tmdb.js';
 import {normalizePosterUrl} from './posterUrl.js';
-import {animeMetadata} from './jikan.js';
+import {animeMetadata} from './anilist.js';
 import {contentTypes} from './contentTypes.js';
 import {validMalId} from './anime.js';
 
@@ -11,7 +11,7 @@ const MAX_ENTRIES = 150;
 function validDetails(data) {
   return data && ['title','year','description','genre','poster','type'].every(key => typeof data[key] === 'string')
     && contentTypes.includes(data.type)
-    && (data.type !== 'Anime' || validMalId(data.malId))
+    && (data.type !== 'Anime' || data.malId == null || validMalId(data.malId))
     && (!data.poster || normalizePosterUrl(data.poster) === data.poster)
     && (data.rating === '' || (Number.isFinite(data.rating) && data.rating >= 0 && data.rating <= 10));
 }
@@ -81,7 +81,9 @@ export function createMetadataLoader(lookup, {concurrency = 4, timeout = 12000, 
     signal?.throwIfAborted();
     hydrate();
     prune();
-    const key = JSON.stringify(item.type === 'Anime' && validMalId(item.malId) ? ['Anime','mal',Number(item.malId)] : [item.type, item.title, String(item.year || '')]);
+    // Provider-specific Anime keys bypass stale/empty Jikan results, while
+    // preserving the existing TMDB cache for the original collections.
+    const key = JSON.stringify(item.type === 'Anime' ? (validMalId(item.malId) ? ['Anime','anilist','mal',Number(item.malId)] : ['Anime','anilist','title',item.title,String(item.year || '')]) : [item.type,item.title,String(item.year || '')]);
     if (refresh) cache.delete(key);
     const cached = cache.get(key);
     if (cached) return cached.data;

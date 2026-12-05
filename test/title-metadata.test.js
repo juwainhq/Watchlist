@@ -126,3 +126,26 @@ test('Anime metadata keeps exact MAL IDs through the queue and cache, but no per
   assert.equal((await anotherPage(first)).malId, 1);
   assert.doesNotMatch([...store.values.values()].join(''), /malScore|watchStatus|Personal/);
 });
+
+
+test('AniList Anime cache keys bypass stale empty Jikan results without discarding the TMDB cache', async () => {
+  const store=memoryStorage(),expires=1000+24*60*60*1000;
+  const anime={title:'Cowboy Bebop',type:'Anime',year:'1998',malId:1};
+  store.setItem('watchlist:title-metadata:v2',JSON.stringify([
+    [JSON.stringify(['Anime','mal',1]),{expires,data:{...metadata(anime.title),type:'Anime',malId:1,poster:''}}],
+    [JSON.stringify([item.type,item.title,item.year]),{expires,data:metadata()}],
+  ]));
+  let calls=0;
+  const load=createMetadataLoader(async input=>{calls++;return {...metadata(input.title),type:'Anime',malId:input.malId,poster:'https://s4.anilist.co/large/101.jpg',rating:''};},{storage:()=>store,now:()=>1000});
+  assert.equal((await load(anime)).poster,'https://s4.anilist.co/large/101.jpg');assert.equal(calls,1,'the old missing cover is not reused');
+  assert.deepEqual(await load(item),metadata());assert.equal(calls,1,'the pre-existing TMDB cache is retained');
+});
+
+test('Anime title-only metadata without a MAL mapping can be cached safely across navigation', async () => {
+  const store=memoryStorage(),manual={title:'Manual anime',type:'Anime',year:'1998'};
+  let calls=0;
+  const load=createMetadataLoader(async input=>{calls++;return {...metadata(input.title),type:'Anime',malId:null,rating:'',poster:'https://s4.anilist.co/large/manual.jpg'};},{storage:()=>store});
+  await load(manual);await load(manual);assert.equal(calls,1);
+  const nextPage=createMetadataLoader(()=>{throw new Error('Use the cached AniList result');},{storage:()=>store});
+  assert.equal((await nextPage(manual)).malId,null);
+});

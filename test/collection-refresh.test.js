@@ -61,3 +61,12 @@ test('failed/ready records with no poster keep refreshing during explicit recove
   items=[{...items[0],poster:'https://example.com/recovered.jpg'}];await clock.fire();
   assert.equal(clock.pending.size,0);stop();
 });
+
+
+test('a manual title-only Anime poster is watched while AniList recovery saves it', async () => {
+  const clock=timers();let items=[{...pendingAnime,title:'Manual anime',malId:null,metadataState:'ready'}];
+  const stop=observeShows(async()=>items,()=>{},error=>{throw error;},{...clock,pollForMetadata:true,eventTarget:null});
+  await tick();assert.equal(clock.pending.size,1);
+  items=[{...items[0],poster:'https://s4.anilist.co/large/manual.jpg'}];await clock.fire();
+  assert.equal(clock.pending.size,0);stop();
+});

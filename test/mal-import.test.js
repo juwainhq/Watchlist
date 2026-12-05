@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {normalizeTitle} from '../src/supabase.js';
-import {createJikanClient} from '../src/jikan.js';
+import {createAniListClient} from '../src/anilist.js';
 import {groupForMalEntry, groupForMalScore, normalizeWatchStatus, needsAnimeMetadata, needsAnimePoster} from '../src/anime.js';
 import {DEFAULT_MAL_IMPORT_SCOPE, MAX_MAL_FILE_SIZE, parseMalXml, planMalImport, importMalEntries, enrichMalEntries, waitForMalBatch, MAL_SAVE_BATCH_SIZE, MAL_DETAILS_BATCH_SIZE, MAL_DETAILS_BATCH_DELAY} from '../src/malImport.js';
 
@@ -10,7 +10,7 @@ const xml = readFileSync(new URL('./fixtures/mal-anime.xml', import.meta.url),'u
 const parsed = () => parseMalXml(xml);
 // Keep the original scored-only regression cases as well as the mixed/unscored cases below.
 const scoredEntries = () => planMalImport(parsed(), 'completed').entries.filter(entry => entry.malScore != null);
-const metadata = id => ({malId:id,title:`Jikan ${id}`,type:'Anime',year:'1998',description:'A synopsis.',genre:'Action',poster:`https://cdn.myanimelist.net/images/anime/${id}.jpg`,rating:8.75});
+const metadata = id => ({malId:id,title:`AniList ${id}`,type:'Anime',year:'1998',description:'A synopsis.',genre:'Action',poster:`https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/${id}.jpg`,rating:8.75});
 const saved = input => ({id:`saved-${input.malId}`, mal_id:input.malId});
 const savedBatch = async inputs => inputs.map(saved);
 const counts = ({items,...result}) => result;
@@ -65,11 +65,11 @@ test('malformed/foreign/oversized XML and DTD/entity declarations are rejected b
   assert.equal(invalid.invalid, 1);
 });
 
-test('the fast phase saves XML titles, scores and statuses without fetching any Jikan metadata', async () => {
+test('the fast phase saves XML titles, scores and statuses without fetching any AniList metadata', async () => {
   const writes = [], progress = [];
   const result = await importMalEntries(scoredEntries(), {saveBatch:async batch=>{writes.push(...batch);return savedBatch(batch);},onProgress:value=>progress.push(value)});
   assert.deepEqual(writes.map(x=>x.malId), [1,5,21,19]);
-  assert.deepEqual(writes.map(x=>x.title), scoredEntries().map(x=>x.title), 'keep XML titles, not Jikan English aliases');
+  assert.deepEqual(writes.map(x=>x.title), scoredEntries().map(x=>x.title), 'keep XML titles, not AniList English aliases');
   assert.deepEqual(writes.map(x=>x.group), ['Favorites','Liked','Decent','Disliked']);
   assert.ok(writes.every(x=>x.type==='Anime' && x.watchStatus==='Completed' && !x.poster && x.rating===null && x.malScore && x.metadataState==='pending'));
   assert.deepEqual(counts(result), {added:4,updated:0,unchanged:0,failed:[],remaining:0,cancelled:false});
@@ -92,12 +92,12 @@ test('re-import is idempotent, updates changed score/status/category, and reuses
   assert.equal(existing[0].note, 'Keep my hand-written note.');
 });
 
-test('a missing Jikan ID only fails background metadata; both XML entries are already saved', async () => {
+test('an anime missing on AniList only fails background metadata; both XML entries are already saved', async () => {
   const initial = await importMalEntries(scoredEntries().slice(0,2), {saveBatch:savedBatch});
   assert.equal(initial.added,2); assert.equal(initial.failed.length,0);
   const writes = [];
-  const background = await enrichMalEntries(initial.items,{lookup:async id=>{if(id===1) throw Object.assign(new Error('Not found'),{status:404});return metadata(id);},update:async(item,details)=>{const result=await updatedMetadata(item,details);writes.push(result);return result;}});
-  assert.deepEqual(enrichmentCounts(background),{updated:1,failed:[{malId:1,title:initial.items[0].title,message:'Jikan: Not found'}],remaining:0,cancelled:false,paused:false});
+  const background = await enrichMalEntries(initial.items,{lookup:async ({malId:id})=>{if(id===1) throw Object.assign(new Error('Not found'),{status:404});return metadata(id);},update:async(item,details)=>{const result=await updatedMetadata(item,details);writes.push(result);return result;}});
+  assert.deepEqual(enrichmentCounts(background),{updated:1,failed:[{malId:1,title:initial.items[0].title,message:'AniList: Not found'}],remaining:0,cancelled:false,paused:false});
   assert.equal(writes.find(item=>item.malId===1).metadataState,'failed');
   assert.equal(writes.find(item=>item.malId===5).metadataState,'ready');
   assert.ok(writes.every(item=>item.malScore && item.watchStatus==='Completed' && item.title===initial.items.find(entry=>entry.malId===item.malId).title));
@@ -252,7 +252,7 @@ test('background enrichment runs at most three jobs per batch and saves each res
   const list = missingDetails(11), lookups = [], waits = [], batches = [], progress = [];
   let active = 0, peak = 0, written = 0;
   const result = await enrichMalEntries(list,{
-    lookup:async id=>{lookups.push(id);active++;peak=Math.max(peak,active);await Promise.resolve();active--;return metadata(id);},
+    lookup:async ({malId:id})=>{lookups.push(id);active++;peak=Math.max(peak,active);await Promise.resolve();active--;return metadata(id);},
     update:async(item,details)=>{written++;return updatedMetadata(item,details);},
     sleep:async ms=>{waits.push({ms,written,lookups:lookups.length});},
     onBatch:items=>batches.push(items),onProgress:value=>progress.push(value),
@@ -271,24 +271,24 @@ test('pending/failed and legacy missing details resume from saved rows without X
   failed.metadataState='failed';ready.metadataState='ready';legacy.metadataState=null;
   const lookups=[];
   const list=[pending,failed,ready,legacy,{...pending,id:null},{...pending,type:'Movies',id:'movie'}];
-  assert.equal(needsAnimeMetadata(ready),false,'Jikan can legitimately have no poster or synopsis');
-  const result=await enrichMalEntries(list,{lookup:async id=>{lookups.push(id);return metadata(id);},update:updatedMetadata});
+  assert.equal(needsAnimeMetadata(ready),false,'AniList can legitimately have no poster or synopsis');
+  const result=await enrichMalEntries(list,{lookup:async ({malId:id})=>{lookups.push(id);return metadata(id);},update:updatedMetadata});
   assert.equal(result.updated,3);
   assert.deepEqual(lookups,[pending.malId,failed.malId,legacy.malId]);
-  const noArt=await enrichMalEntries([pending],{lookup:async id=>({...metadata(id),poster:'',description:'',rating:''}),update:updatedMetadata,onBatch:rows=>{assert.equal(needsAnimeMetadata(rows[0]),false);}});
+  const noArt=await enrichMalEntries([pending],{lookup:async ({malId:id})=>({...metadata(id),poster:'',description:'',rating:''}),update:updatedMetadata,onBatch:rows=>{assert.equal(needsAnimeMetadata(rows[0]),false);}});
   assert.equal(noArt.updated,1);
 });
 
-test('a failed Jikan batch does not abandon the rest of the list or alter saved XML data', async () => {
+test('a failed AniList batch does not abandon the rest of the list or alter saved XML data', async () => {
   const list=missingDetails(12), stored=new Map(list.map(item=>[item.id,item]));
   const original=structuredClone(list),lookups=[];
-  const result=await enrichMalEntries(list,{lookup:async id=>{lookups.push(id);throw new Error('Jikan offline');},update:async(item,details)=>{const row=await updatedMetadata(item,details);stored.set(row.id,row);return row;},sleep:async ms=>assert.equal(ms,2000)});
+  const result=await enrichMalEntries(list,{lookup:async ({malId:id})=>{lookups.push(id);throw new Error('AniList offline');},update:async(item,details)=>{const row=await updatedMetadata(item,details);stored.set(row.id,row);return row;},sleep:async ms=>assert.equal(ms,2000)});
   assert.equal(result.paused,false);assert.equal(result.failed.length,12);assert.equal(result.remaining,0);assert.equal(result.updated,0);
   assert.equal(lookups.length,12);assert.equal(stored.size,12);
   assert.deepEqual(list,original,'the runner does not mutate the saved source collection');
   for(const row of stored.values()) {assert.equal(row.malScore,null);assert.equal(row.watchStatus,'Completed');assert.equal(row.group,'Liked');assert.equal(row.note,'Do not touch.');}
   assert.equal([...stored.values()].filter(item=>item.metadataState==='failed').length,12);
-  const resumed=await enrichMalEntries([...stored.values()],{lookup:async id=>metadata(id),update:updatedMetadata,sleep:async()=>{}});
+  const resumed=await enrichMalEntries([...stored.values()],{lookup:async ({malId:id})=>metadata(id),update:updatedMetadata,sleep:async()=>{}});
   assert.equal(resumed.updated,12);assert.equal(resumed.failed.length,0);
 });
 
@@ -298,7 +298,7 @@ test('404s stay individual, while Supabase write failures visibly pause further 
   assert.equal(missing.failed.length,6);assert.equal(missing.remaining,0);assert.equal(missing.paused,false);
   for(const error of [{status:429},{status:503},{code:'42501'},{code:'PGRST301'}]) {
     let calls=0;
-    const result=await enrichMalEntries(list,{lookup:async id=>{calls++;return metadata(id);},update:async()=>{throw Object.assign(new Error('Denied or busy'),error);},sleep:()=>{throw new Error('Must not start another batch');}});
+    const result=await enrichMalEntries(list,{lookup:async ({malId:id})=>{calls++;return metadata(id);},update:async()=>{throw Object.assign(new Error('Denied or busy'),error);},sleep:()=>{throw new Error('Must not start another batch');}});
     assert.equal(result.paused,true);assert.equal(calls,3);assert.equal(result.remaining,3);assert.equal(result.updated,0);assert.equal(result.failed.length,3);assert.match(result.pauseReason,/Supabase/);
   }
 });
@@ -320,7 +320,7 @@ test('pausing waits for in-flight metadata writes and counts their confirmed res
   const controller=new AbortController();let started,release;
   const ready=new Promise(resolve=>{started=resolve;}),gate=new Promise(resolve=>{release=resolve;});
   let writes=0;const batches=[];
-  const promise=enrichMalEntries(missingDetails(11),{signal:controller.signal,lookup:async id=>metadata(id),update:async(item,details)=>{
+  const promise=enrichMalEntries(missingDetails(11),{signal:controller.signal,lookup:async ({malId:id})=>metadata(id),update:async(item,details)=>{
     if(++writes===3) started();
     await gate;return updatedMetadata(item,details);
   },onBatch:rows=>batches.push(rows),sleep:()=>{throw new Error('No next batch');}});
@@ -332,7 +332,7 @@ test('pausing waits for in-flight metadata writes and counts their confirmed res
 
 test('cancellation during the inter-batch pause prevents the next three lookups', async () => {
   const controller=new AbortController();let calls=0;
-  const result=await enrichMalEntries(missingDetails(11),{signal:controller.signal,lookup:async id=>{calls++;return metadata(id);},update:updatedMetadata,sleep:async(ms,signal)=>{assert.equal(ms,2000);controller.abort();signal.throwIfAborted();}});
+  const result=await enrichMalEntries(missingDetails(11),{signal:controller.signal,lookup:async ({malId:id})=>{calls++;return metadata(id);},update:updatedMetadata,sleep:async(ms,signal)=>{assert.equal(ms,2000);controller.abort();signal.throwIfAborted();}});
   assert.equal(calls,3);assert.equal(result.updated,3);assert.equal(result.remaining,8);assert.equal(result.cancelled,true);
   const stopped=new AbortController();stopped.abort();
   assert.throws(()=>waitForMalBatch(1000,stopped.signal),{name:'AbortError'});
@@ -341,13 +341,13 @@ test('cancellation during the inter-batch pause prevents the next three lookups'
 });
 
 
-test('three-entry enrichment batches space every Jikan request at least two seconds apart', async () => {
+test('three-entry enrichment batches space every AniList request at least two seconds apart', async () => {
   let clock=0;const starts=[],batchWaits=[];
-  const api=createJikanClient({now:()=>clock,sleep:async ms=>{clock+=ms;},fetchImpl:async url=>{
-    const id=Number(url.pathname.split('/').pop());starts.push(clock);
-    return Response.json({data:{mal_id:id,title:`Anime ${id}`,score:8.5}});
+  const api=createAniListClient({now:()=>clock,sleep:async ms=>{clock+=ms;},fetchImpl:async (_url,options)=>{
+    const {variables}=JSON.parse(options.body),id=variables.idMal;starts.push(clock);
+    return Response.json({data:{Media:{id:id+10000,idMal:id,type:'ANIME',title:{romaji:`Anime ${id}`},coverImage:{large:metadata(id).poster}}}});
   }});
-  const result=await enrichMalEntries(missingDetails(11),{lookup:api.animeDetails,update:updatedMetadata,sleep:async ms=>{batchWaits.push(ms);clock+=ms;}});
+  const result=await enrichMalEntries(missingDetails(11),{lookup:api.animeMetadata,update:updatedMetadata,sleep:async ms=>{batchWaits.push(ms);clock+=ms;}});
   assert.equal(result.updated,11);
   assert.deepEqual(batchWaits,[2000,2000,2000]);
   assert.deepEqual(starts,Array.from({length:11},(_,i)=>i*2000),'each individual request must have a two-second gap, not just each batch');
@@ -359,8 +359,8 @@ test('Retry missing posters includes failed, pending, ready-without-art and lega
   list[4].poster=metadata(list[4].malId).poster;
   assert.equal(needsAnimeMetadata(list[2]),false,'a manual poster retry must not rely on the old ready marker');
   assert.equal(needsAnimePoster(list[2]),true);
-  const result=await enrichMalEntries([...list,{...list[0],id:'no-mal-id',malId:null},{...list[0],id:null},{...list[0],id:'movie',type:'Movies'}],{
-    postersOnly:true,lookup:async id=>{lookups.push(id);return metadata(id);},update:updatedMetadata,sleep:async ms=>assert.equal(ms,2000),
+  const result=await enrichMalEntries([...list,{...list[0],id:'no-identity',malId:null,title:''},{...list[0],id:null},{...list[0],id:'movie',type:'Movies'}],{
+    postersOnly:true,lookup:async ({malId:id})=>{lookups.push(id);return metadata(id);},update:updatedMetadata,sleep:async ms=>assert.equal(ms,2000),
   });
   assert.deepEqual(lookups,list.slice(0,4).map(item=>item.malId));
   assert.equal(result.posters,4);assert.equal(result.updated,4);assert.equal(result.failed.length,0);
@@ -370,7 +370,7 @@ test('each fetched poster is written and emitted immediately even when the other
   const list=missingDetails(3),pending=new Map(),writes=[],emitted=[],batches=[];
   let emittedFirst,firstBatchReady;
   const firstSaved=new Promise(resolve=>{emittedFirst=resolve;}),ready=new Promise(resolve=>{firstBatchReady=resolve;});
-  const task=enrichMalEntries(list,{postersOnly:true,lookup:id=>new Promise(resolve=>{pending.set(id,resolve);if(pending.size===3) firstBatchReady();}),
+  const task=enrichMalEntries(list,{postersOnly:true,lookup:({malId:id})=>new Promise(resolve=>{pending.set(id,resolve);if(pending.size===3) firstBatchReady();}),
     update:async(item,details)=>{writes.push(item.malId);return updatedMetadata(item,details);},
     onItem:item=>{emitted.push(item);emittedFirst();},onBatch:rows=>batches.push(rows),
   });
@@ -381,27 +381,27 @@ test('each fetched poster is written and emitted immediately even when the other
   const result=await task;assert.equal(result.posters,3);assert.equal(batches.length,1);
 });
 
-test('a complete batch of exhausted Jikan rate-limit failures does not stop later poster batches', async () => {
+test('a complete batch of exhausted AniList rate-limit failures does not stop later poster batches', async () => {
   const list=missingDetails(6),progress=[];
-  const result=await enrichMalEntries(list,{postersOnly:true,lookup:async id=>{
+  const result=await enrichMalEntries(list,{postersOnly:true,lookup:async ({malId:id})=>{
     if(id<1003) throw Object.assign(new Error('HTTP 429 after retries'),{status:429});
     return metadata(id);
   },update:updatedMetadata,onProgress:value=>progress.push(value),sleep:async()=>{}});
   assert.equal(result.posters,3);assert.equal(result.failed.length,3);assert.equal(result.updated,3);assert.equal(result.remaining,0);assert.equal(result.paused,false);
-  assert.ok(progress.some(value=>value.stage==='error' && /Jikan: HTTP 429/.test(value.lastFailure.message)));
+  assert.ok(progress.some(value=>value.stage==='error' && /AniList: HTTP 429/.test(value.lastFailure.message)));
 });
 
 test('413-poster recovery regression re-fetches exact IDs, retries 429s, saves one by one and does not depend on XML', async () => {
   const list=missingDetails(413),original=structuredClone(list),stored=new Map(list.map(item=>[item.id,item]));
   for(const item of list.slice(0,5)) item.metadataState='failed';
   let clock=0;const attempts=new Map(),starts=[],committed=[];
-  const api=createJikanClient({now:()=>clock,sleep:async ms=>{clock+=ms;},fetchImpl:async(url,options)=>{
-    assert.match(url.pathname,/^\/v4\/anime\/\d+$/);assert.equal(options.cache,'no-store');
-    const id=Number(url.pathname.split('/').pop()),attempt=(attempts.get(id)||0)+1;attempts.set(id,attempt);starts.push(clock);
+  const api=createAniListClient({now:()=>clock,sleep:async ms=>{clock+=ms;},fetchImpl:async(url,options)=>{
+    assert.equal(String(url),'https://graphql.anilist.co');assert.equal(options.cache,'no-store');
+    const id=JSON.parse(options.body).variables.idMal,attempt=(attempts.get(id)||0)+1;attempts.set(id,attempt);starts.push(clock);
     if(id<1005 && attempt===1) return new Response('',{status:429,headers:{'Retry-After':'3'}});
-    return Response.json({data:{mal_id:id,title:`Anime ${id}`,images:{jpg:{large_image_url:metadata(id).poster}}}});
+    return Response.json({data:{Media:{id:id+10000,idMal:id,type:'ANIME',title:{romaji:`Anime ${id}`},coverImage:{large:metadata(id).poster}}}});
   }});
-  const result=await enrichMalEntries(list,{postersOnly:true,lookup:api.animeDetails,update:async(item,details)=>{
+  const result=await enrichMalEntries(list,{postersOnly:true,lookup:api.animeMetadata,update:async(item,details)=>{
     const saved=await updatedMetadata(item,details);stored.set(item.id,saved);return saved;
   },onItem:item=>{assert.ok(stored.get(item.id).poster,'the UI callback follows a confirmed save');committed.push(item.malId);},sleep:async ms=>{assert.equal(ms,2000);clock+=ms;}});
   assert.equal(result.posters,413);assert.equal(result.failed.length,0);assert.equal(result.remaining,0);assert.equal(committed.length,413);
@@ -411,11 +411,28 @@ test('413-poster recovery regression re-fetches exact IDs, retries 429s, saves o
   assert.deepEqual(list.map(item=>[item.malScore,item.watchStatus,item.note,item.title]),original.map(item=>[item.malScore,item.watchStatus,item.note,item.title]),'poster recovery never changes personal XML fields');
 });
 
-test('a Jikan response with no poster is reported honestly and remains eligible for a later explicit retry', async () => {
+test('an AniList response with no poster is reported honestly and remains eligible for a later explicit retry', async () => {
   const [item]=missingDetails(1);let saved;
-  const first=await enrichMalEntries([item],{postersOnly:true,lookup:async id=>({...metadata(id),poster:''}),update:updatedMetadata,onItem:row=>{saved=row;}});
+  const first=await enrichMalEntries([item],{postersOnly:true,lookup:async ({malId:id})=>({...metadata(id),poster:''}),update:updatedMetadata,onItem:row=>{saved=row;}});
   assert.equal(first.updated,1);assert.equal(first.posters,0);assert.equal(first.withoutPoster.length,1);assert.equal(needsAnimePoster(saved),true);
   assert.equal(saved.metadataState,'ready');
-  const second=await enrichMalEntries([saved],{postersOnly:true,lookup:async id=>metadata(id),update:updatedMetadata});
+  const second=await enrichMalEntries([saved],{postersOnly:true,lookup:async ({malId:id})=>metadata(id),update:updatedMetadata});
   assert.equal(second.posters,1);assert.equal(second.withoutPoster.length,0);
+});
+
+
+test('poster recovery also resolves saved manual anime by title when no MAL ID exists', async () => {
+  const item={...missingDetails(1)[0],malId:null,title:'Manual anime',metadataState:'ready'};
+  assert.equal(needsAnimePoster(item),true);
+  const api=createAniListClient({fetchImpl:async(url,options)=>{
+    assert.equal(String(url),'https://graphql.anilist.co');
+    const {variables}=JSON.parse(options.body);assert.deepEqual(variables,{search:item.title});
+    return Response.json({data:{Page:{pageInfo:{hasNextPage:false},media:[{id:987,idMal:null,type:'ANIME',title:{romaji:item.title},coverImage:{large:'https://s4.anilist.co/large/manual.jpg'}}]}}});
+  }});
+  const saved=[];
+  const result=await enrichMalEntries([item],{postersOnly:true,lookup:api.animeMetadata,update:async(original,details)=>{
+    assert.equal(original.malId,null);assert.equal(details.malId,null);return updatedMetadata(original,details);
+  },onItem:entry=>saved.push(entry)});
+  assert.equal(result.posters,1);assert.equal(result.failed.length,0);assert.equal(saved[0].poster,'https://s4.anilist.co/large/manual.jpg');
+  assert.equal(saved[0].malId,null);assert.equal(saved[0].note,item.note);
 });

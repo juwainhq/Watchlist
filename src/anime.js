@@ -30,15 +30,18 @@ export function groupForMalEntry({malScore, watchStatus}) {
   return unscored ? fallback : null;
 }
 
+// Imported anime resolve by MAL ID; manual entries can resolve by title.
+const canLookupAnime = item => validMalId(item.malId) || ((item.malId == null || item.malId === '') && typeof item.title === 'string' && Boolean(item.title.trim()));
+
 // NULL is legacy/manual metadata. Managed imports explicitly record pending,
 // ready (including a genuine no-artwork response), or failed for safe resumption.
 export function needsAnimeMetadata(item) {
-  return item?.type === 'Anime' && validMalId(item.malId) && Boolean(item.id)
+  return item?.type === 'Anime' && Boolean(item.id) && canLookupAnime(item)
     && (['pending','failed'].includes(item.metadataState) || (!item.metadataState && (!item.poster || !item.description)));
 }
 
 // Poster recovery is deliberately independent of the old metadata marker:
 // even a previously "ready" response can have had no artwork.
 export function needsAnimePoster(item) {
-  return item?.type === 'Anime' && Boolean(item.id) && validMalId(item.malId) && !normalizePosterUrl(item.poster);
+  return item?.type === 'Anime' && Boolean(item.id) && canLookupAnime(item) && !normalizePosterUrl(item.poster);
 }
