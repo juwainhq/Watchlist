@@ -41,6 +41,7 @@ export async function searchTitles(query, signal) {
     id:x.id,
     kind:x.media_type,
     title:x.title || x.name || x.original_title || x.original_name || '',
+    titles:[...new Set([x.title,x.name,x.original_title,x.original_name].filter(value=>typeof value === 'string' && value.trim()))],
     year:(x.release_date || x.first_air_date || '').slice(0, 4),
     poster:normalizePosterUrl(x.poster_path),
     media:x.media_type === 'movie' ? 'Movie' : isKoreanSeries(x) ? 'K-drama' : 'TV series',

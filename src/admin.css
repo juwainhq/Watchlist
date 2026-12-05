@@ -3,6 +3,9 @@
 /* Admin search feedback and published-title management. */
 .lookup-status{display:flex;align-items:center;gap:8px;color:#bdcb8e;font-size:11px;margin:12px 0 0}
 .search-results button:disabled{opacity:.6;cursor:wait}
+/* Informational only: saved results keep the same selection action. */
+.search-results .result-copy{min-width:0;overflow-wrap:anywhere}
+.search-results .result-added{display:inline-block;max-width:100%;margin-top:6px;border:1px solid #4c5939;border-radius:4px;background:#2b3022;padding:3px 6px;color:#cbd5af;font-size:10px;line-height:1.5}
 .result-poster,.preview-poster,.collection-poster{position:relative}
 .result-poster img,.preview-poster img,.collection-poster img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .collection-panel{margin-top:30px}

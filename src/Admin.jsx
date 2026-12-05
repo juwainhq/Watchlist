@@ -1,4 +1,4 @@
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {ArrowLeft, Bookmark, Check, Clapperboard, ExternalLink, Film, Heart, LoaderCircle, LockKeyhole, LogOut, Search, Sparkles} from 'lucide-react';
 import {myTakeOptions, publicationMessage} from './categories.js';
 import {links} from './links';
@@ -10,6 +10,7 @@ import {groupForMalScore, watchStatuses} from './anime.js';
 import MalImport from './MalImport';
 import PublishedTitles from './PublishedTitles';
 import {newTitleDraft} from './adminDraft.js';
+import {indexAddedTitles,addedTitleGroups} from './addedTitles.js';
 
 export default function Admin() {
   const [session, setSession] = useState(null);
@@ -34,6 +35,7 @@ export default function Admin() {
   const [titles, setTitles] = useState([]);
   const [titlesLoading, setTitlesLoading] = useState(true);
   const [titlesError, setTitlesError] = useState('');
+  const addedTitles = useMemo(()=>titlesLoading || titlesError ? null : indexAddedTitles(titles),[titles,titlesLoading,titlesError]);
   const [collectionRevision, setCollectionRevision] = useState(0);
   const [deletingId, setDeletingId] = useState(null);
   const [deleteError, setDeleteError] = useState('');
@@ -198,7 +200,11 @@ export default function Admin() {
           <div className="lookup-sources" role="group" aria-label="Metadata source"><button type="button" aria-pressed={lookupSource === 'tmdb'} disabled={busy} onClick={()=>{setLookupSource('tmdb');setQuery('');setResults([]);}}>Movies &amp; TV · TMDB</button><button type="button" aria-pressed={lookupSource === 'anilist'} disabled={busy} onClick={()=>{setLookupSource('anilist');setQuery('');setResults([]);}}>Anime · AniList</button></div>
           <label className="field-label search-label">Search by title<div className="admin-search"><Search size={17}/><input type="search" value={query} disabled={busy} onChange={e=>setQuery(e.target.value)} maxLength={200} placeholder={lookupSource === 'anilist' ? 'e.g. Cowboy Bebop (1998)' : 'e.g. Pay it Forward (2000)'} autoComplete="off" aria-describedby="metadata-help"/>{(searchState === 'waiting' || searchState === 'loading') && <LoaderCircle className="spin" size={16} aria-label={`Searching ${sourceName}`}/>}</div></label>
           {pending === 'lookup' && <p className="lookup-status" role="status"><LoaderCircle className="spin" size={14}/> Importing details from {sourceName}…</p>}
-          {searchState === 'done' && <div className="search-results">{results.length ? results.map(result => <button type="button" key={`${result.kind}-${result.id}`} disabled={busy} onClick={()=>selectResult(result)}><span className="result-poster"><Film size={16}/>{result.poster && <img key={result.poster} src={result.poster} alt="" loading="lazy" decoding="async" onError={e=>{e.currentTarget.style.display='none';}}/>}</span><span><strong>{result.title}</strong><small>{result.year || 'Year unavailable'} · {result.media}</small></span><span className="result-arrow">↗</span></button>) : <p role="status">No matches found. Try a different title or enter the details manually below.</p>}</div>}
+          {searchState === 'done' && <div className="search-results">{results.length ? results.map(result => {
+            const added=addedTitleGroups(result,addedTitles);
+            return <button type="button" key={`${result.kind}-${result.id}`} disabled={busy} onClick={()=>selectResult(result)}><span className="result-poster"><Film size={16}/>{result.poster && <img key={result.poster} src={result.poster} alt="" loading="lazy" decoding="async" onError={e=>{e.currentTarget.style.display='none';}}/>}</span><span className="result-copy"><strong>{result.title}</strong><small>{result.year || 'Year unavailable'} · {result.media}</small>{added.length>0 && <span className="result-added">Already added · {added.join(', ')}</span>}</span><span className="result-arrow">↗</span></button>;
+          }) : <p role="status">No matches found. Try a different title or enter the details manually below.</p>}</div>}
+          {searchState === 'done' && results.length>0 && (titlesLoading ? <p className="lookup-status" role="status">Checking your collection for existing titles…</p> : titlesError && <div className="admin-alert error" role="status">Could not check which titles are already added. <button type="button" disabled={busy} onClick={()=>setCollectionRevision(x=>x+1)}>Retry collection check</button></div>)}
           {lookupError && <div className="admin-alert error" role="alert">{lookupError} {searchState === 'error' && <button type="button" disabled={busy} onClick={()=>setRevision(x=>x+1)}>Retry</button>}</div>}
           {lookupSource === 'tmdb' && !session.config?.tmdbApiKey && <div className="admin-alert">TMDB isn’t configured yet. Add a browser API key to <code>watchlist-config.json</code>, or enter details manually.</div>}
           <div className="lookup-hint" id="metadata-help">Powered by {sourceName}{lookupSource === 'anilist' && ' · Public anime metadata, no login or API key needed'} <span>·</span> Searches as you type. Select a match to import its details.</div>

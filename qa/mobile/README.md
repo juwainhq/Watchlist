@@ -22,6 +22,12 @@ protection, account re-verification and cleanup. Homepage-card tests add
 verified-admin/live-read gating, stable saved/bundled identities, exact labels,
 category-only regrouping with preserved fields, and moved-Anime revelation
 within the existing rendering budget without duplication or deleted-card revival.
+Card-reveal tests cover the half-second long press, movement/scroll cancellation,
+normal taps, release-click suppression, dismissal/timeout, keyboard access,
+multi-touch, and complete listener/timer cleanup when a card unmounts.
+Added-title tests cover the four category labels, exact normalized title/alias
+matching, media-kind/year separation, MAL identity, missing legacy metadata,
+pre-existing duplicate categories and immutable/current database records.
 Admin publication tests cover complete fresh-draft defaults, independent saved
 identities, metadata/MAL-field isolation, insert-only consecutive entries,
 unconfirmed UUID responses, and confirmation text independent of the next draft.
@@ -58,15 +64,20 @@ npm run refresh:pages-fallback
 WATCHLIST_QA_FALLBACK=1 node scripts/mobile-smoke.mjs check
 ```
 
-The full `check` includes homepage-card re-ranking, admin publish/reset,
-Recently Added and genre filtering. To run focused checks without creating or
-changing visual baselines:
+The full `check` includes homepage-card re-ranking and hover/long-press access,
+admin publish/reset, already-added search badges, Recently Added and genre
+filtering. To run focused checks
+without creating or changing visual baselines:
 
 ```sh
 node scripts/card-ranking-smoke.mjs
 WATCHLIST_QA_FALLBACK=1 node scripts/card-ranking-smoke.mjs
+node scripts/card-editor-reveal-smoke.mjs
+WATCHLIST_QA_FALLBACK=1 node scripts/card-editor-reveal-smoke.mjs
 node scripts/admin-publish-smoke.mjs
 WATCHLIST_QA_FALLBACK=1 node scripts/admin-publish-smoke.mjs
+node scripts/added-titles-smoke.mjs
+WATCHLIST_QA_FALLBACK=1 node scripts/added-titles-smoke.mjs
 node scripts/collection-tools-smoke.mjs
 WATCHLIST_QA_FALLBACK=1 node scripts/collection-tools-smoke.mjs
 ```
@@ -362,3 +373,74 @@ all eight fallback assets match **`92e714634b34`**. Reports/screenshots are in t
 ignored `results/before-recent-genres/` directory. All browser sessions, data,
 provider lookups and writes are mocked; production writes, page errors and focus
 warnings are zero. No new app dependency, schema, Auth or policy change is needed.
+
+## Homepage pencil visibility regression
+
+Only an authorized admin's hovered card reveals its existing pencil on a
+fine-pointer device. On touch/pen input, a 500ms hold reveals that card's pencil
+without following the poster link on release; the admin then taps the existing
+native category dropdown. Short taps (including the hidden pencil's old hit
+area) still open details, and native scrolling is never prevented. Moving more
+than 10px cancels a hold. Another card/outside input, scrolling, Escape, focus
+loss, selection, or four seconds after release dismisses the touch reveal.
+Keyboard Tab access remains visible while the select has keyboard focus. Idle,
+non-hovered, and unrelated saving cards have no pencil hit area or visible icon;
+visitors/non-admins still have no editor in the DOM.
+
+The focused browser check exercises these gestures at 320, 390, 768 and 1280px,
+plus keyboard and confirmed category-only saves. To also compare card appearance,
+capture **before editing** into a fresh directory (baseline mode refuses to
+overwrite existing card captures):
+
+```sh
+WATCHLIST_QA_OUTPUT=qa/mobile/results/before-card-editor-reveal node scripts/card-editor-reveal-smoke.mjs baseline
+# After editing and rebuilding, use the same original captures for both paths:
+WATCHLIST_QA_OUTPUT=qa/mobile/results/before-card-editor-reveal node scripts/card-editor-reveal-smoke.mjs
+WATCHLIST_QA_OUTPUT=qa/mobile/results/before-card-editor-reveal WATCHLIST_QA_FALLBACK=1 node scripts/card-editor-reveal-smoke.mjs
+```
+
+The preserved pre-change captures come from `57ab13678c6af5b3e675eb641a1d128baa627c70`.
+All eight admin/visitor card comparisons require identical geometry, text/link
+styles and pixels, excluding only the admin pencil's requested visibility area.
+No card dimensions, artwork, typography, metadata, category choices or save
+behavior are changed. Both complete build/raw-fallback checks also pass against
+the original commit's public snapshot: ten desktop comparisons have identical
+styles/geometry and zero significant pixel changes, all ten mobile widths pass,
+and the existing navigation, detail/card ranking, publish/reset, Recent10 and
+genre scenarios remain passing. Both performance modes preserve 30-card Anime
+batches, visible-only artwork and cached collection reads.
+
+A clean `npm ci`, **191/191** tests, production build and all eight fallback asset
+byte checks pass at snapshot **`60de0448545e`**. Reports and screenshots stay in
+the ignored results folder; Auth, data and writes are local fixtures. Production
+writes, page errors and focus warnings are zero. No dependency, schema, Auth or
+policy change is required.
+
+## Already-added search results
+
+The admin lookup reuses its uncached, paginated Supabase `shows` subscription to
+label matching TMDB/AniList results **Already added · [current category]**. It
+never uses the management list's active filters or the bundled originals as
+proof of a saved database row. Exact normalized/alternate titles match within
+movie/TV/anime identities; known different release years and conflicting MAL
+IDs do not match. TV Shows/K-Dramas share TMDB's TV identity, and stable MAL IDs
+recognize translated/renamed imports without confusing AniList native IDs.
+Existing duplicate rows list their distinct categories in public section order.
+No schema, Auth, RLS, provider credentials or publish behavior is changed.
+
+The focused `added-titles-smoke.mjs` check mocks more than 500 saved titles to
+verify pagination and no per-result DB reads. It checks current labels and
+updates after a category event, an explicit local publication and deletion,
+independence from management filters, loading/error/retry states, and unchanged
+keyboard/touch selection with Publish still available. Screenshots cover
+1280px and 390px; layout checks also cover 320px and 768px. Both provider result
+lists remain selectable, and search/selection alone never sends a write.
+All Auth, database and provider responses are local fixtures, not production.
+Reports/screenshots stay ignored in `results/added-titles/`.
+
+The added-badge follow-up passes **201/201** unit tests. Focused badge and
+publish/reset browser checks pass on both the production build and raw Pages
+fallback; the eight original admin/visitor card appearance comparisons and
+hover/long-press scenarios also remain passing in both paths. The production
+build and all eight fallback assets match snapshot **`0d9232a52009`**. All
+production writes are zero; no app dependency or database change is needed.
