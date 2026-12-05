@@ -163,3 +163,15 @@ test('mobile content cannot retain a sidebar offset and the hamburger cannot inh
   assert.match(main.body, /width:\s*100%\s*!important\s*;/);
   assert.match(controls.body, /display:\s*grid\s*!important\s*;/);
 });
+
+test('the mobile header sticks at the top, stays opaque and remains below dialogs', () => {
+  const rules = mobileLayoutRules();
+  const header = rules.find(rule=>rule.selector === '.app-shell .topbar');
+  assert.match(header.body, /position:\s*sticky\s*;/);
+  assert.match(header.body, /top:\s*0\s*;/);
+  assert.match(header.body, /background:\s*#171b16\s*;/);
+  const zIndex = Number(header.body.match(/z-index:\s*(\d+)\s*;/)[1]);
+  assert.ok(zIndex > 0 && zIndex < 10, 'the sticky header must not cover the existing random-pick modal');
+  const anchors = rules.find(rule=>rule.selector === '.app-shell .library, .app-shell .group');
+  assert.match(anchors.body, /scroll-margin-top:\s*calc\(76px \+ env\(safe-area-inset-top\)\)\s*;/);
+});

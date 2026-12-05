@@ -5,6 +5,7 @@ import serverless,{inflate} from '@sparticuz/chromium';
 import {setupLambdaEnvironment} from '../node_modules/@sparticuz/chromium/build/helper.js';
 import {chromium} from 'playwright-core';
 import {PNG} from 'pngjs';
+import {checkPublishedTitles} from './qa/published-titles.mjs';
 const mode=process.argv[2]||'check',fallback=process.env.WATCHLIST_QA_FALLBACK==='1';
 const directory=process.env.WATCHLIST_QA_OUTPUT||`qa/mobile/results/${fallback ? 'fallback' : 'build'}`;
 assert.ok(['baseline','check'].includes(mode),'Use baseline or check mode.');
@@ -123,6 +124,18 @@ try{
    if(width<=430)assert.ok(metrics.tabsScrollWidth>metrics.tabsWidth,'small-screen tabs must be horizontally scrollable');
    const selected=await page.locator('.tabs [aria-selected=true]').boundingBox(),tabBox=await page.locator('.tabs').boundingBox();assert.ok(selected.x>=tabBox.x-1&&selected.x+selected.width<=tabBox.x+tabBox.width+1,'selected tab should be scrolled into view');
    if(width===390||width===768)await page.screenshot({path:`${directory}/mobile-after-${width}.png`,fullPage:true,animations:'disabled',caret:'hide'});
+   for(const top of [300,1200,100000]){
+    const pinned=await page.evaluate(top=>{scrollTo(0,top);const header=document.querySelector('.topbar'),toggle=header.querySelector('.mobile-menu-toggle'),admin=header.querySelector('.admin-link');return {top:header.getBoundingClientRect().top,scroll:scrollY,buttonTop:toggle.getBoundingClientRect().top,adminTop:admin.getBoundingClientRect().top};},top);
+    assert.ok(pinned.scroll>0,'sticky header must be checked after a real scroll');assert.equal(pinned.top,0,`header disappears when scrolling at ${width}px`);
+    assert.ok(pinned.buttonTop>=0&&pinned.adminTop>=0,'navigation controls must remain in the viewport');
+   }
+   if(width===390){
+    await page.screenshot({path:`${directory}/mobile-sticky-390.png`,animations:'disabled',caret:'hide'});
+    const scroll=await page.evaluate(()=>scrollY),toggle=page.getByRole('button',{name:'Open navigation menu',exact:true});
+    await toggle.tap();await page.getByRole('button',{name:'Close navigation menu',exact:true}).tap();assert.equal(await page.evaluate(()=>scrollY),scroll,'closing navigation must not jump back to the top');
+    await toggle.tap();await page.locator('.mobile-menu-backdrop').tap({position:{x:388,y:400}});assert.equal(await page.evaluate(()=>scrollY),scroll);assert.equal(await page.locator('.sidebar').count(),0);
+    await page.locator('.topbar .admin-link').tap();await page.locator('.login-card').waitFor();
+   }
    mobile.push({...metrics,previousCardWidth:before.cardWidth,textClipping:false});
   }await context.close();
  }
@@ -148,6 +161,10 @@ try{
    await context.close();
   }
   output.missingPostersFit=true;
+  const modalContext=await contextFor(390,844,{isMobile:true,hasTouch:true}),modalPage=await modalContext.newPage();await ready(modalPage);await modalPage.locator('.surprise').tap();await modalPage.locator('.modal').waitFor();
+  assert.equal(await modalPage.evaluate(()=>Boolean(document.elementFromPoint(20,20)?.closest('.modal-backdrop'))),true,'the sticky header must remain below the existing modal overlay');
+  await modalPage.locator('.modal .close').tap();await modalContext.close();
+  output.stickyHeader={viewportPinnedWhileScrolling:true,allMobileWidths:mobileWidths,drawerWorksWhileScrolled:true,adminLinkNavigates:true,modalStacking:true};
   const context=await contextFor(390,844,{isMobile:true,hasTouch:true}),page=await context.newPage();await ready(page);
   const toggle=page.locator('.mobile-menu-toggle');await toggle.click();
   const drawer=page.getByRole('dialog',{name:'Library navigation',exact:true});await drawer.waitFor();
@@ -193,6 +210,7 @@ try{
    await context.close();
   }
   output.navigation={closedSidebarUnmounted:true,lateLegacyStylesCannotRevealSidebar:true,fullWidthWithoutContentShift:true,slideAnimation:true,reducedMotion:true,focusTrap:true,escapeCloses:true,backdropCloses:true,closeButton:true,selectionCloses:true,bodyScrollRestored:true,resizeRestoresDesktop:true,shortLandscapeMenuScrolls:true};
+  output.publishedTitles=await checkPublishedTitles({browser,base,directory,pixel});
  }
  assert.deepEqual(errors,[]);assert.deepEqual(externalWrites,[]);assert.deepEqual(focusWarnings,[]);
  if(fallback)assert.equal(fallbackResources.size,2,'the raw Pages path must load both snapshot files through the fallback loader');
